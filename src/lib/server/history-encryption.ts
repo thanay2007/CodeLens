@@ -1,5 +1,10 @@
 import "server-only";
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  randomBytes,
+} from "node:crypto";
 
 export class HistoryEncryption {
   private key: Buffer;
@@ -10,6 +15,12 @@ export class HistoryEncryption {
         "CODELENS_HISTORY_KEY must contain 64 hexadecimal characters.",
       );
     this.key = Buffer.from(secret, "hex");
+  }
+
+  repositoryUrlHash(owner: string, url: string) {
+    return createHmac("sha256", this.key)
+      .update(JSON.stringify(["repository-url", owner, url]))
+      .digest("hex");
   }
 
   seal(owner: string, id: string, field: string, value: string) {

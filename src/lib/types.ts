@@ -14,7 +14,8 @@ export type RepositoryPreview = {
 export type RepositoryEntry = {
   path: string;
   kind: "file" | "symlink" | "submodule";
-  preview?: "text" | "binary" | "protected";
+  preview?: "text" | "binary" | "protected" | "deferred";
+  size?: number;
 };
 
 export type SourceFile = {
@@ -102,7 +103,10 @@ export type RepositoryRecord = {
 export type RepositorySummary = Omit<
   RepositoryRecord,
   "data" | "ownerId" | "leaseToken" | "leaseUntil"
->;
+> & {
+  languages: RepositoryData["languages"];
+  techStack: RepositoryData["techStack"];
+};
 export type ChatSource = {
   id: number;
   path: string;
@@ -124,3 +128,5 @@ export type ServiceConfiguration = {
   database: "supabase" | "postgresql" | "sqlite";
   local: boolean;
 };
+
+export type Section = "overview" | "architecture" | "documentation" | "tour";

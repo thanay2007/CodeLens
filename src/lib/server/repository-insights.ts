@@ -9,7 +9,7 @@ import {
 } from "./architecture-tree";
 
 const sourceExtension =
-  /\.(?:[cm]?[jt]sx?|py|java|cs|go|rs|rb|php|swift|kt|vue|svelte|sql|prisma|graphql)$/i;
+  /\.(?:[cm]?[jt]sx?|py|java|c|h|cpp|cc|hpp|cxx|cs|go|rs|rb|php|swift|kt|vue|svelte|sql|prisma|graphql)$/i;
 const routesPath = /(?:^|\/)(?:app|pages)\/api\/|(?:^|\/)routers?\//i;
 const dataPath =
   /(?:^|\/)(?:models?|schemas?|migrations?|database|db)(?:\/|\.)/i;
@@ -209,6 +209,7 @@ export function describeRepository(data: RepositoryData): AnalysisAssets {
   const sections = [
     `# ${markdown(data.repository.fullName)}`,
     `## What this project does\n\n${purpose ? markdown(purpose) : "The inspected source exposes the components described below. The project has no clear purpose statement in its metadata or root README."}\n\nCodeLens inspected ${data.indexedFiles} text files across ${data.repository.fileCount} committed entries on ${markdown(data.repository.branch)} at commit \`${data.commitSha.slice(0, 12)}\`.`,
+    ...readmeWalkthrough(data),
     ...(components.length
       ? [
           `## How the code is organized\n\n${components.map((node) => `### ${markdown(node.title)}\n\n${markdown(node.description)}`).join("\n\n")}`,
@@ -268,4 +269,32 @@ export function describeRepository(data: RepositoryData): AnalysisAssets {
     generatedBy: null,
     reviewFindings: [],
   };
+}
+
+function readmeWalkthrough(data: RepositoryData) {
+  const readme = data.files.find((file) => /^readme\.md$/i.test(file.path));
+  if (!readme) return [];
+  // Keep examples with the surrounding explanation and stop at a complete block.
+  const sections = readme.content.split(/^#{1,4}\s+/m).slice(1);
+  const usage = sections.find((section) =>
+    /^(?:usage|basic usage|how (?:it works|to use)|quick ?start|example)s?\s*\r?\n/i.test(
+      section,
+    ),
+  );
+  if (!usage) return [];
+  const body = usage.slice(usage.indexOf("\n") + 1).trim();
+  const blocks: string[] = [];
+  let fence = "";
+  for (const line of body.split("\n")) {
+    const marker = line.trimStart().match(/^(\x60{3,}|~{3,})/)?.[1];
+    if (blocks.length >= 28 && !fence) break;
+    if (blocks.length >= 48) break;
+    blocks.push(line);
+    if (marker && (!fence || marker === fence)) fence = fence ? "" : marker;
+  }
+  if (!blocks.length || blocks.join("\n").length > 4200) return [];
+  if (fence) blocks.push(fence);
+  return [
+    `## Using the project\n\nThe project illustrates its usage in ${sourceLink(data, readme.path)}.\n\n${blocks.join("\n")}`,
+  ];
 }

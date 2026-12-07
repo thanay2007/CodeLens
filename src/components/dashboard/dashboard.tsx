@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { SignInButton, UserButton, useUser } from "@clerk/nextjs";
+import { UserButton } from "@clerk/react";
 import { AnimatePresence, motion, MotionConfig } from "framer-motion";
 import {
   ArrowDownToLine,
@@ -24,7 +24,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -48,11 +47,13 @@ import type {
   RepositoryEntry,
   RepositorySummary,
   ServiceConfiguration,
+  Section,
 } from "@/lib/types";
 import { ChatDrawer } from "./chat-drawer";
 import { ArchitectureExplorer } from "./architecture-explorer";
 import { CodeTour } from "./code-tour";
 import { Markdown } from "./markdown";
+import { CommandPalette } from "@/components/ui/command-palette";
 
 const ArchitectureMap = dynamic(() => import("./architecture-map"), {
   ssr: false,
@@ -63,8 +64,7 @@ const ArchitectureMap = dynamic(() => import("./architecture-map"), {
     </div>
   ),
 });
-type Section = "overview" | "architecture" | "documentation" | "tour";
-type View = "search" | "mobile" | "delete" | null;
+type View = "mobile" | "delete" | null;
 type Detail = RepositorySummary & { data: RepositoryData | null };
 const navigation: { id: Section; title: string; icon: LucideIcon }[] = [
   { id: "overview", title: "Overview", icon: LayoutDashboard },
@@ -81,27 +81,6 @@ const defaults: ServiceConfiguration = {
   database: "sqlite",
 };
 
-function ClerkAccount({
-  onIdentity,
-}: {
-  onIdentity: (signedIn: boolean) => void;
-}) {
-  const { isLoaded, isSignedIn, user } = useUser();
-  useEffect(() => {
-    if (isLoaded) onIdentity(Boolean(isSignedIn));
-  }, [isLoaded, isSignedIn, user?.id, onIdentity]);
-  return !isLoaded ? (
-    <span className="size-8 animate-pulse rounded-full bg-zinc-800" />
-  ) : isSignedIn ? (
-    <UserButton />
-  ) : (
-    <SignInButton mode="modal">
-      <Button variant="outline" size="sm">
-        Sign in
-      </Button>
-    </SignInButton>
-  );
-}
 function Logo() {
   return (
     <span className="flex items-center gap-2.5">
@@ -152,11 +131,40 @@ function Empty({ title, text }: { title: string; text: string }) {
     </div>
   );
 }
+class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly retryable: boolean,
+  ) {
+    super(message);
+  }
+}
+
 async function jsonFetch(url: string, init?: RequestInit) {
-  const response = await fetch(url, init),
+  const timeout = AbortSignal.timeout(30_000);
+  const signal = init?.signal
+    ? AbortSignal.any([init.signal, timeout])
+    : timeout;
+  let response: Response, data;
+  try {
+    response = await fetch(url, { ...init, signal });
     data = await response.json();
+  } catch (error) {
+    if (init?.signal?.aborted) throw error;
+    throw new RequestError(
+      timeout.aborted
+        ? "The request timed out. Try again."
+        : "The connection was interrupted. Try again.",
+      true,
+    );
+  }
   if (!response.ok)
-    throw new Error(data.error || "The request could not finish.");
+    throw new RequestError(
+      data?.error || "The request could not finish.",
+      response.status >= 500,
+    );
+  if (data === null)
+    throw new Error("The server returned an unreadable response.");
   return data;
 }
 
@@ -171,64 +179,74 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
     [loading, setLoading] = useState(false),
     [error, setError] = useState("");
   const [chat, setChat] = useState(false),
-    [search, setSearch] = useState(""),
-    [tourPath, setTourPath] = useState<string>();
+    [tourPath, setTourPath] = useState<string>(),
+    [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RepositorySummary | null>(
     null,
   );
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [library, setLibrary] = useState(false);
+  const [historyStatus, setHistoryStatus] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [historyError, setHistoryError] = useState("");
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const [reportError, setReportError] = useState("");
   const [revision, setRevision] = useState(0);
-  const [canLoadHistory, setCanLoadHistory] = useState(!clerkEnabled);
-  const identityVersion = useRef(0);
-  const identityChanged = useCallback((signedIn: boolean) => {
-    identityVersion.current++;
-    setActive(null);
-    setSelected(null);
-    setHistory([]);
-    setChat(false);
-    setView(null);
-    setDeleteTarget(null);
-    setError("");
-    setCanLoadHistory(signedIn);
-    setRevision((value) => value + 1);
-  }, []);
+  const submission = useRef<{ url: string; requestId: string } | null>(null);
 
-  const refreshHistory = useCallback(async (signal?: AbortSignal) => {
-    const version = identityVersion.current;
-    const result = await jsonFetch("/api/repositories", { signal });
-    if (!signal?.aborted && version === identityVersion.current)
-      setHistory(result.repositories);
+  const refreshHistory = useCallback(() => {
+    setHistoryStatus("loading");
+    setHistoryRevision((value) => value + 1);
   }, []);
   useEffect(() => {
     const controller = new AbortController();
     jsonFetch("/api/workspace", { signal: controller.signal })
       .then(setConfig)
       .catch(() => undefined);
-    if (canLoadHistory)
-      refreshHistory(controller.signal)
-        .then(() => setError(""))
-        .catch((err) => {
-          if (!controller.signal.aborted) setError(err.message);
-        });
     return () => controller.abort();
-  }, [revision, refreshHistory, canLoadHistory]);
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    jsonFetch("/api/repositories", { signal: controller.signal })
+      .then(({ repositories }) => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(repositories))
+          throw new Error("The server returned an invalid repository list.");
+        setHistory(repositories);
+        setHistoryStatus("ready");
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setHistoryError(err.message);
+        setHistoryStatus("error");
+      });
+    return () => controller.abort();
+  }, [historyRevision]);
   useEffect(() => {
     if (!selected) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     const poll = async () => {
       try {
         const repo: Detail = await jsonFetch(`/api/repositories/${selected}`, {
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
+        setReportError("");
+        failures = 0;
         setActive(repo);
         if (repo.status === "processing" || repo.status === "queued")
           timer = setTimeout(poll, 1500);
-        else await refreshHistory(controller.signal);
+        else refreshHistory();
       } catch (err) {
-        if (!controller.signal.aborted) setError((err as Error).message);
+        if (controller.signal.aborted) return;
+        if (err instanceof RequestError && err.retryable && failures < 2) {
+          failures++;
+          timer = setTimeout(poll, 1500 * failures);
+        } else setReportError((err as Error).message);
       }
     };
     poll();
@@ -241,7 +259,7 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "k") {
         event.preventDefault();
-        setView((value) => (value === "search" ? null : "search"));
+        setCmdPaletteOpen((v) => !v);
       }
     };
     document.addEventListener("keydown", handler);
@@ -253,6 +271,7 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
     setSelected(id);
     setView(null);
     setError("");
+    setReportError("");
     setSection("overview");
     setTourPath(undefined);
   }
@@ -260,7 +279,8 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
     setSection(id);
     setView(null);
   }
-  function home() {
+  function home(showLibrary = false) {
+    setLibrary(showLibrary);
     select(null);
     setChat(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -269,19 +289,30 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
     if (loading) return;
     setLoading(true);
     setError("");
-    const version = identityVersion.current;
     try {
-      const repo = await jsonFetch("/api/repositories", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
+      if (submission.current?.url !== url)
+        submission.current = { url, requestId: crypto.randomUUID() };
+      const start = () =>
+        jsonFetch("/api/repositories", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(submission.current),
+        });
+      const repo = await start().catch((err) => {
+        if (err instanceof RequestError && err.retryable) return start();
+        throw err;
       });
-      if (version === identityVersion.current) {
-        select(repo.id);
-        await refreshHistory();
-      }
+      submission.current = null;
+      setHistory((items) => [
+        repo,
+        ...items.filter((item) => item.id !== repo.id),
+      ]);
+      select(repo.id);
+      setActive({ ...repo, data: null });
+      setRevision((value) => value + 1);
+      refreshHistory();
     } catch (err) {
-      if (version === identityVersion.current) setError((err as Error).message);
+      setError((err as Error).message);
     } finally {
       setLoading(false);
     }
@@ -289,26 +320,24 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
   async function deleteRepository() {
     if (!deleteTarget || deleting) return;
     const id = deleteTarget.id;
-    const version = identityVersion.current;
     setDeleting(true);
     setDeleteError("");
     try {
       await jsonFetch(`/api/repositories/${id}`, { method: "DELETE" });
-      if (version !== identityVersion.current) return;
       if (selected === id) home();
       setHistory((items) => items.filter((item) => item.id !== id));
       setDeleteTarget(null);
       setView(null);
-      setRevision((value) => value + 1);
+      refreshHistory();
     } catch (err) {
-      if (version === identityVersion.current)
-        setDeleteError((err as Error).message);
+      setDeleteError((err as Error).message);
     } finally {
       setDeleting(false);
     }
   }
   async function cancel() {
     if (!selected) return;
+    setReportError("");
     try {
       await jsonFetch(`/api/repositories/${selected}/cancel`, {
         method: "POST",
@@ -361,80 +390,77 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
   }
 
   const sidebar = (
-    <>
+    <div className="relative flex h-full flex-col">
       <div className="px-5 pb-7 pt-7">
         <Logo />
       </div>
-      <div className="mx-4 mb-7 flex items-center gap-3 rounded-lg border border-white/8 bg-white/[0.025] p-3">
-        <span className="flex size-7 items-center justify-center rounded-md bg-violet-500/10 text-xs text-violet-300">
-          W
-        </span>
-        <span className="text-xs text-zinc-300">
-          Personal workspace
-          <span className="mt-1 block text-[10px] text-zinc-600">
-            {config.local && !config.clerk
-              ? "Local development"
-              : "Your repositories"}
-          </span>
-        </span>
-      </div>
-      <div className="sidebar-label">WORKSPACE</div>
       <nav className="space-y-1 px-3" aria-label="Main navigation">
         <button
-          onClick={home}
-          aria-current={!selected ? "page" : undefined}
-          className={cn("nav-item", !selected && "nav-item-active")}
+          onClick={() => home()}
+          aria-current={!selected && !library ? "page" : undefined}
+          className={cn("nav-item", !selected && !library && "nav-item-active")}
         >
           <Home size={17} />
-          Home
+          Overview
+        </button>
+        <button
+          onClick={() => home(true)}
+          aria-current={library || selected ? "page" : undefined}
+          className={cn("nav-item", (library || selected) && "nav-item-active")}
+        >
+          <Layers3 size={17} /> All repositories
         </button>
       </nav>
-      <div className="sidebar-label mt-8">REPOSITORIES</div>
-      <div className="space-y-1 px-3">
-        {history.map((repo) => (
-          <div
+      <nav className="mt-6 space-y-1 px-3 pb-4" aria-label="Saved repositories">
+        <div className="flex items-center justify-between px-3 pb-1">
+          <h2 className="text-xs font-medium text-zinc-400">
+            Saved repositories
+          </h2>
+          {history.length > 3 && (
+            <button
+              onClick={() => home(true)}
+              className="text-xs text-violet-400 hover:text-violet-300 font-medium"
+              aria-label="View all repositories"
+            >
+              Load all {history.length}
+            </button>
+          )}
+        </div>
+        {history.slice(0, 3).map((repo) => (
+          <button
             key={repo.id}
+            onClick={() => select(repo.id)}
+            aria-current={selected === repo.id ? "page" : undefined}
             className={cn(
-              "flex items-center rounded-lg text-zinc-500 transition hover:bg-white/5",
-              selected === repo.id && "bg-violet-500/10 text-violet-200",
+              "nav-item",
+              selected === repo.id && "nav-item-active",
             )}
           >
-            <button
-              onClick={() => select(repo.id)}
-              aria-current={selected === repo.id ? "true" : undefined}
-              className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left"
-            >
-              <Github size={14} className="shrink-0" />
-              <span className="min-w-0">
-                <span className="block truncate text-[11px]">{repo.name}</span>
-                <span className="mt-1 block text-[9px] text-zinc-500">
-                  {repo.status} ·{" "}
-                  {new Date(repo.createdAt).toLocaleDateString()}
-                </span>
-              </span>
-            </button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="mr-1 !size-7 shrink-0 hover:text-rose-300"
-              aria-label={`Delete ${repo.name} from history`}
-              onClick={() => {
-                setDeleteTarget(repo);
-                setDeleteError("");
-                setView("delete");
-              }}
-            >
-              <Trash2 className="!size-3.5" />
-            </Button>
-          </div>
+            <Github size={15} className="shrink-0" />
+            <span className="truncate" title={repo.name}>
+              {repo.name}
+            </span>
+          </button>
         ))}
+        {history.length === 0 && historyStatus !== "error" && (
+          <p className="px-3 py-1 text-xs text-zinc-500">
+            {historyStatus === "loading"
+              ? "Loading repositories…"
+              : "No saved reports yet."}
+          </p>
+        )}
+        {historyStatus === "error" && (!library || selected) && (
+          <button className="nav-item" onClick={refreshHistory}>
+            <RefreshCw size={14} /> Retry loading repositories
+          </button>
+        )}
+      </nav>
+      <div className="absolute bottom-0 left-0 right-0 px-3 pb-3 border-t border-white/5">
+        <p className="text-center text-[10px] text-zinc-600">
+          Developed by Thanay Bodda
+        </p>
       </div>
-      <div className="flex-1" />
-      <div className="flex items-center gap-2 border-t border-white/6 px-6 py-4 text-[10px] text-zinc-600">
-        <span className="size-1.5 rounded-full bg-emerald-400" />
-        Your code, in focus<span className="ml-auto font-mono">v0.2.0</span>
-      </div>
-    </>
+    </div>
   );
 
   return (
@@ -456,7 +482,9 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
               <Menu />
             </Button>
             <div className="flex min-w-0 items-center gap-2.5 text-xs">
-              <span className="text-zinc-400">Workspace</span>
+              <span className="text-zinc-400">
+                {library || selected ? "All repositories" : "Overview"}
+              </span>
               {selected && (
                 <>
                   <ChevronRight size={13} className="text-zinc-700" />
@@ -466,102 +494,165 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
               )}
             </div>
             <div className="ml-auto flex items-center gap-3">
-              <button
-                onClick={() => setView("search")}
-                className="search-trigger"
-                aria-label="Search workspace"
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Open command palette"
+                onClick={() => setCmdPaletteOpen(true)}
+                className="relative"
               >
-                <Search size={14} />
-                <span className="hidden sm:inline">Search your workspace…</span>
-                <kbd className="ml-4 hidden rounded border border-white/10 px-1 text-[9px] sm:inline">
-                  ⌘ K
+                <Search size={18} className="text-zinc-400" />
+                <kbd className="absolute -top-2 -right-2 hidden xs:block px-1 py-0.5 text-[9px] font-mono bg-zinc-800/50 text-zinc-500 rounded border border-white/10">
+                  \u2318K
                 </kbd>
-              </button>
-              {clerkEnabled && <ClerkAccount onIdentity={identityChanged} />}
+              </Button>
+              {clerkEnabled && <UserButton />}
             </div>
           </header>
           <main id="main-content" className="dashboard-content">
-            <motion.section
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4 }}
-              className="welcome-hero"
-            >
-              <Spotlight className="-right-[20%] -top-[150%]" />
-              <div className="hero-grid" aria-hidden="true" />
-              <div className="relative z-10 max-w-[700px]">
-                <h1 className="text-[clamp(25px,3.1vw,40px)] font-semibold leading-[1.2] tracking-[-1.5px]">
-                  Analyze a repository
-                </h1>
-                <p className="mt-3 text-[13px] leading-6 text-zinc-400">
-                  Paste a public GitHub URL to explore its architecture,
-                  documentation, and source files.
-                </p>
-                <form
-                  onSubmit={(event: FormEvent) => {
-                    event.preventDefault();
-                    analyze(repoUrl);
-                  }}
-                  className="repo-input-wrap mt-6"
-                >
-                  <Github size={19} className="ml-4 shrink-0 text-zinc-500" />
-                  <input
-                    type="url"
-                    required
-                    maxLength={300}
-                    value={repoUrl}
-                    onChange={(event) => setRepoUrl(event.target.value)}
-                    placeholder="Paste a public GitHub repository URL…"
-                    aria-label="Public GitHub repository URL"
-                    className="h-12 min-w-0 flex-1 bg-transparent px-3 text-xs text-zinc-200 outline-none placeholder:text-zinc-600"
-                  />
-                  <Button
-                    type="submit"
-                    disabled={loading || !repoUrl.trim()}
-                    className="mr-1.5 h-9 px-3.5 text-xs"
-                  >
-                    {loading ? (
-                      <LoaderCircle className="animate-spin" />
-                    ) : (
-                      <Sparkles className="!size-3.5" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {loading ? "Starting…" : "Analyze repository"}
-                    </span>
-                    <ArrowRight className="!size-3.5 sm:hidden" />
-                  </Button>
-                </form>
-                <p className="mt-3 flex flex-wrap items-center gap-2 text-[10px] text-zinc-600">
-                  <ShieldCheck size={11} />
-                  Public repositories · Pinned commits ·{" "}
-                  {config.database === "supabase"
-                    ? "Encrypted repository history"
-                    : "Likely secrets redacted"}
-                </p>
-              </div>
-              <div
-                className="orbital-illustration hidden xl:block"
-                aria-hidden="true"
+            {!library && !selected && (
+              <motion.section
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.4 }}
+                className="welcome-hero"
               >
-                <div className="orbit orbit-one" />
-                <div className="orbit orbit-two" />
-                <div className="orbit orbit-three" />
-                <div className="orbit-center">
-                  <Code2 size={39} strokeWidth={1.4} />
+                <Spotlight className="-right-[20%] -top-[150%]" />
+                <div className="hero-grid" aria-hidden="true" />
+                <div className="relative z-10 max-w-[700px]">
+                  <h1 className="text-[clamp(25px,3.1vw,40px)] font-semibold leading-[1.2] tracking-[-1.5px]">
+                    Analyze a repository
+                  </h1>
+                  <p className="mt-3 text-[13px] leading-6 text-zinc-400">
+                    Paste a public GitHub URL to explore its architecture,
+                    documentation, and source files.
+                  </p>
+                  <form
+                    onSubmit={(event: FormEvent) => {
+                      event.preventDefault();
+                      analyze(repoUrl);
+                    }}
+                    className="repo-input-wrap mt-6"
+                  >
+                    <Github size={19} className="ml-4 shrink-0 text-zinc-500" />
+                    <input
+                      type="url"
+                      required
+                      maxLength={300}
+                      value={repoUrl}
+                      onChange={(event) => setRepoUrl(event.target.value)}
+                      placeholder="Paste a public GitHub repository URL…"
+                      aria-label="Public GitHub repository URL"
+                      className="h-12 min-w-0 flex-1 bg-transparent px-3 text-xs text-zinc-200 outline-none placeholder:text-zinc-600"
+                    />
+                    <Button
+                      type="submit"
+                      aria-label="Analyze repository"
+                      disabled={loading || !repoUrl.trim()}
+                      className="mr-1.5 h-9 px-3.5 text-xs"
+                    >
+                      {loading ? (
+                        <LoaderCircle className="animate-spin" />
+                      ) : (
+                        <Sparkles className="!size-3.5" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {loading ? "Starting…" : "Analyze repository"}
+                      </span>
+                      <ArrowRight className="!size-3.5 sm:hidden" />
+                    </Button>
+                  </form>
                 </div>
-                <span className="orbit-node node-a">
-                  <Braces size={15} />
-                </span>
-                <span className="orbit-node node-b">
-                  <Layers3 size={14} />
-                </span>
-                <span className="orbit-node node-c">
-                  <GitBranch size={13} />
-                </span>
-                <span className="orbit-spark spark-a" />
-                <span className="orbit-spark spark-b" />
-              </div>
-            </motion.section>
+                <div
+                  className="orbital-illustration hidden xl:block"
+                  aria-hidden="true"
+                >
+                  <div className="orbit orbit-one" />
+                  <div className="orbit orbit-two" />
+                  <div className="orbit orbit-three" />
+                  <div className="orbit-center">
+                    <Code2 size={39} strokeWidth={1.4} />
+                  </div>
+                  <span className="orbit-node node-a">
+                    <Braces size={15} />
+                  </span>
+                  <span className="orbit-node node-b">
+                    <Layers3 size={14} />
+                  </span>
+                  <span className="orbit-node node-c">
+                    <GitBranch size={13} />
+                  </span>
+                  <span className="orbit-spark spark-a" />
+                  <span className="orbit-spark spark-b" />
+                </div>
+              </motion.section>
+            )}
+            {library && !selected && (
+              <section className="panel p-5">
+                <h1 className="mb-4 text-xl font-semibold">All repositories</h1>
+                {historyStatus === "error" && (
+                  <div className="mb-3 flex flex-wrap items-center gap-3">
+                    <p role="alert" className="text-sm text-rose-200">
+                      Could not load saved repositories. {historyError}
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={refreshHistory}
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                )}
+                {!history.length && historyStatus !== "error" && (
+                  <p role="status" className="text-sm text-zinc-400">
+                    {historyStatus === "ready"
+                      ? "Your saved reports will appear here after you analyze a repository."
+                      : "Loading repositories…"}
+                  </p>
+                )}
+                {history.map((repo) => (
+                  <div
+                    key={repo.id}
+                    className={cn(
+                      "flex items-center rounded-lg text-zinc-500 transition hover:bg-white/5",
+                      selected === repo.id &&
+                        "bg-violet-500/10 text-violet-200",
+                    )}
+                  >
+                    <button
+                      onClick={() => select(repo.id)}
+                      aria-current={selected === repo.id ? "true" : undefined}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left"
+                    >
+                      <Github size={14} className="shrink-0" />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm text-zinc-200">
+                          {repo.name}
+                        </span>
+                        <span className="mt-1 block text-xs text-zinc-500">
+                          {repo.status} ·{" "}
+                          {new Date(repo.createdAt).toLocaleDateString()}
+                        </span>
+                      </span>
+                    </button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="mr-1 !size-7 shrink-0 hover:text-rose-300"
+                      aria-label={`Delete ${repo.name} from history`}
+                      onClick={() => {
+                        setDeleteTarget(repo);
+                        setDeleteError("");
+                        setView("delete");
+                      }}
+                    >
+                      <Trash2 className="!size-3.5" />
+                    </Button>
+                  </div>
+                ))}
+              </section>
+            )}
             {error && (
               <div
                 role="alert"
@@ -616,6 +707,23 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
                     </Button>
                   </div>
                 </div>
+                {reportError && (
+                  <div className="mb-4 flex flex-wrap items-center gap-3">
+                    <p role="alert" className="text-sm text-rose-200">
+                      Could not load this report. {reportError}
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setReportError("");
+                        setRevision((value) => value + 1);
+                      }}
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                )}
                 {active && (
                   <div className="panel mb-5 px-5 py-4">
                     <div className="flex items-center gap-3">
@@ -706,21 +814,23 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
                     className="mt-6"
                   >
                     {!data ? (
-                      <Empty
-                        title={
-                          busy
-                            ? "Bringing your codebase into focus…"
-                            : active?.status === "failed"
-                              ? "This analysis needs another try."
-                              : active?.status === "cancelled"
-                                ? "Analysis cancelled."
-                                : "Loading your repository…"
-                        }
-                        text={
-                          active?.error ||
-                          "The repository views will appear as source analysis progresses."
-                        }
-                      />
+                      reportError ? null : (
+                        <Empty
+                          title={
+                            busy
+                              ? "Bringing your codebase into focus…"
+                              : active?.status === "failed"
+                                ? "This analysis needs another try."
+                                : active?.status === "cancelled"
+                                  ? "Analysis cancelled."
+                                  : "Loading your repository…"
+                          }
+                          text={
+                            active?.error ||
+                            "The repository views will appear as source analysis progresses."
+                          }
+                        />
+                      )
                     ) : (
                       <>
                         {section === "overview" && (
@@ -1031,54 +1141,6 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
           </div>
         </Modal>
         <Modal
-          open={view === "search"}
-          onOpenChange={(open) => !open && setView(null)}
-          title="Find your focus"
-          description="Search repository history and workspace views."
-        >
-          <div className="mb-4 flex items-center gap-2 rounded-lg border border-white/10 px-3">
-            <Search size={15} className="text-zinc-500" />
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              aria-label="Search workspace"
-              placeholder="Find a view or repository…"
-              className="h-11 w-full bg-transparent text-sm outline-none"
-            />
-          </div>
-          <div className="max-h-80 overflow-auto">
-            {selected &&
-              navigation
-                .filter((item) =>
-                  item.title.toLowerCase().includes(search.toLowerCase()),
-                )
-                .map((item) => (
-                  <button
-                    key={item.id}
-                    className="nav-item"
-                    onClick={() => navigate(item.id)}
-                  >
-                    <item.icon size={16} />
-                    {item.title}
-                  </button>
-                ))}
-            {history
-              .filter((repo) =>
-                repo.name.toLowerCase().includes(search.toLowerCase()),
-              )
-              .map((repo) => (
-                <button
-                  key={repo.id}
-                  className="nav-item"
-                  onClick={() => select(repo.id)}
-                >
-                  <Github size={16} />
-                  {repo.name}
-                </button>
-              ))}
-          </div>
-        </Modal>
-        <Modal
           open={view === "delete" && Boolean(deleteTarget)}
           onOpenChange={(open) => {
             if (!open && !deleting) {
@@ -1109,6 +1171,27 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
             </Button>
           </div>
         </Modal>
+
+        <CommandPalette
+          isOpen={cmdPaletteOpen}
+          onClose={() => setCmdPaletteOpen(false)}
+          onNavigate={navigate}
+          onSelectRepo={select}
+          onOpenFile={openSource}
+          onReanalyze={() => {
+            if (active) void analyze(active.url);
+          }}
+          onExportDocs={(readme) => downloadText("DOCUMENTATION.md", readme)}
+          onDelete={(id) => {
+            setDeleteTarget(history.find((r) => r.id === id)!);
+            setView("delete");
+          }}
+          onNewAnalysis={() => home()}
+          repositories={history}
+          activeRepo={active || undefined}
+          activeRepoData={active?.data}
+          selectedSection={section}
+        />
       </div>
     </MotionConfig>
   );

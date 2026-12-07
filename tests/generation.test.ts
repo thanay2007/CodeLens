@@ -52,12 +52,9 @@ test("Gemini is preferred, Groq is the fallback, and architecture links are chec
     if (gemini && !geminiAvailable)
       return Response.json({ error: "rate limited" }, { status: 429 });
     const body = JSON.parse(String(init?.body));
-    assert.equal(
-      body.response_format.type,
-      gemini ? "json_schema" : "json_object",
-    );
+    assert.equal(body.response_format.type, "json_object");
     if (gemini) {
-      assert.equal(body.model, "gemini-3.8-flash");
+      assert.equal(body.model, "gemini-3.1-flash-lite");
       assert.equal(
         new Headers(init?.headers).get("authorization"),
         "Bearer test-gemini-key",

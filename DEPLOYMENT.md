@@ -12,12 +12,12 @@ CodeLens needs Node.js 22.18+, Clerk authentication in production, persistent SQ
 
 ## Supabase history
 
-1. Apply [the private workspace migration](supabase/migrations/20261114000000_private_workspace.sql) in the Supabase SQL Editor. Keep `codelens_private` out of the Data API's exposed schemas.
-2. Set a strong password for the new `codelens_app` role using the SQL Editor or `psql`. Copy the project connection details from **Connect** and set `SUPABASE_DATABASE_URL` with that role and its URL-encoded password. With Supabase's shared pooler, use the username `codelens_app.<project-ref>`. The application uses certificate-verified TLS and disables prepared statements for pooler compatibility.
+1. Apply the [workspace migrations](supabase/migrations/) in filename order in the Supabase SQL Editor. Existing installations only need the migrations they have yet to apply. Keep `codelens_private` out of the Data API's exposed schemas.
+2. Set a strong password for the new `codelens_app` role using the SQL Editor or `psql`. Copy the project connection details from **Connect** and set `SUPABASE_DATABASE_URL` with that role and its URL-encoded password. With Supabase's shared pooler, use the username `codelens_app.<project-ref>`. Set `SUPABASE_DATABASE_CA` to the PEM certificate from Supabase **Database Settings → SSL Configuration**. The application verifies TLS and disables prepared statements for pooler compatibility.
 3. Generate a 32-byte secret using `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. Store it as `CODELENS_HISTORY_KEY` in the server's secret store and keep a secure backup outside the database. Use the same key across app instances and deployments. Changing it without migrating encrypted rows makes the old history inaccessible.
 4. Configure Clerk and restart CodeLens. Signed-in users have independent history across devices. Existing local SQLite or legacy PostgreSQL history stays in its original database. Analyze those repositories again to create history in Supabase.
 
-Supabase stores encrypted repository URLs, names, and analysis summaries, alongside pseudonymous owner IDs and operational status and timestamps. It has no tables for raw source, embeddings, or chats. The app restricts workspace APIs to the signed-in account and blocks [Clerk impersonation sessions](https://clerk.com/docs/guides/users/impersonation). Supabase operators with direct database privileges can see ciphertext and operational fields. Anyone with both the database contents and app encryption key can decrypt the history. Deleting an entry removes its live database row and associated Pinecone index data. Provider backup retention is configured separately.
+Supabase stores pseudonymous account records, review status and timestamps, and encrypted repository links, names, analyses, and conversations. Clerk handles sign-in, GitHub serves source previews from pinned commits, and Pinecone serves optional vector search. The app restricts workspace APIs to the signed-in account and blocks [Clerk impersonation sessions](https://clerk.com/docs/guides/users/impersonation). Supabase operators with direct database privileges can see ciphertext and operational fields. Anyone with both the database contents and app encryption key can decrypt the history. Deleting a review removes its live database row, conversation, and associated Pinecone index data. Provider backup retention is configured separately.
 
 See [Supabase connection options](https://supabase.com/docs/guides/database/connecting-to-postgres) and [row-level security](https://supabase.com/docs/guides/database/postgres/row-level-security).
 
@@ -38,7 +38,7 @@ For a direct Node deployment, run `npm ci`, `npm run build`, then `npm start` wi
 
 Import this repository, supply the Clerk publishable key at build time and all secrets at runtime, and use **external PostgreSQL**. Never use SQLite on ephemeral function storage. The ingestion route exports `maxDuration = 300`; select a plan/runtime that supports this duration. Chat exports `maxDuration = 90`.
 
-Ingestion uses Next.js `after()` plus SQL leases. An interrupted job can resume when its owner polls the repository after the 270-second lease expires, up to three attempts. The full tree is visited and eligible text is inspected without app-level file or chunk caps. Large repositories are still subject to the hosting runtime's execution and memory constraints and upstream provider limits.
+Ingestion uses Next.js `after()` plus SQL leases. An interrupted job can resume when its owner polls the repository after the 270-second lease expires, up to three attempts. The scan lists the full tree, prioritizes entry points and manifests, and defers remaining files to Code Tour when the background scan reaches its time or memory budget.
 
 ## AWS
 

@@ -1,9 +1,23 @@
-import Workspace from "@/components/dashboard/workspace";
+import { auth } from "@clerk/nextjs/server";
+import { ClerkProvider } from "@clerk/nextjs";
+import { Dashboard } from "@/components/dashboard/dashboard";
+import { Landing } from "@/components/dashboard/landing";
+import { configuration } from "@/lib/server/access";
 
-export default function Page() {
-  const clerkEnabled = Boolean(
-    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
-    process.env.CLERK_SECRET_KEY,
+export default async function Page() {
+  const { clerk, local, database } = configuration();
+  const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  if (!clerk || !publishableKey)
+    return local && database !== "supabase" ? (
+      <Dashboard clerkEnabled={false} />
+    ) : (
+      <Landing signInAvailable={false} />
+    );
+
+  const { userId } = await auth();
+  return (
+    <ClerkProvider publishableKey={publishableKey}>
+      {userId ? <Dashboard clerkEnabled /> : <Landing />}
+    </ClerkProvider>
   );
-  return <Workspace clerkEnabled={clerkEnabled} />;
 }

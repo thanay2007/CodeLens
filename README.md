@@ -31,13 +31,14 @@ Copy `.env.example` to `.env.local`. Never put service secrets in browser variab
 | `CLERK_SECRET_KEY`                  | Server authentication; required for production workspace access                          |
 | `GITHUB_TOKEN`                      | Optional server-side token to increase GitHub public API limits                          |
 | `GEMINI_API_KEY`                    | Primary provider for the repository guide, architecture, and assistant                   |
-| `GEMINI_MODEL`                      | Defaults to `gemini-3.8-flash`                                                           |
+| `GEMINI_MODEL`                      | Defaults to `gemini-3.1-flash-lite`                                                      |
 | `GROQ_API_KEY`                      | Fallback for documentation, architecture, and streamed chat                              |
 | `GROQ_MODEL`                        | Defaults to `openai/gpt-oss-120b`. Confirm availability in your Groq account.            |
 | `PINECONE_API_KEY`                  | Pinecone vector storage and hosted embedding inference                                   |
 | `PINECONE_INDEX`                    | Existing dense vector index name                                                         |
 | `PINECONE_EMBEDDING_MODEL`          | Defaults to `multilingual-e5-large`; use a 1024-dimensional cosine index for this model  |
 | `SUPABASE_DATABASE_URL`             | Private per-user history using the restricted Supabase database role                     |
+| `SUPABASE_DATABASE_CA`              | PEM certificate for verifying the Supabase database connection                           |
 | `CODELENS_HISTORY_KEY`              | Server-only 32-byte hex key for Supabase history encryption and pseudonymous account IDs |
 | `DATABASE_URL`                      | PostgreSQL persistence for hosted/serverless deployments                                 |
 | `CODELENS_DATA_DIR`                 | Optional persistent SQLite directory; defaults to `.data` during development             |
@@ -49,7 +50,7 @@ Restart after changing configuration, then **reanalyze** a repository to generat
 ## Implemented flow
 
 1. A public GitHub URL starts a background analysis pinned to the default branch commit. The complete Git tree is listed, including binary files, protected paths, symbolic links, and submodule references.
-2. CodeLens inspects UTF-8 source without file-count, per-file size, total source byte, or chunk-count caps. Code Tour renders the committed hierarchy and loads individual text previews. Credential-bearing paths remain listed with their contents withheld. Detected secret values are redacted before previews, analysis, and integrations.
+2. The background scan prioritizes entry points and manifests. Files over 4 MiB, files deferred when the scan reaches its time or memory budget, and individual download failures remain available for on-demand loading in Code Tour. Code Tour renders the committed hierarchy and loads individual text previews. Credential-bearing paths remain listed with their contents withheld. Detected secret values are redacted before previews, analysis, and integrations.
 3. Source inspection builds a repository guide covering entry points, folders, dependencies, routes, models, and configuration when detected. The architecture branches expand from major components down to source files and operations. Gemini writes a plain-English guide and enriches the map from repository evidence. Groq runs if Gemini is unconfigured or the generation attempt fails.
 4. Pinecone optionally embeds code chunks in a separate namespace for each analysis. Chat uses the semantic index when available and searches source when indexing is unavailable. The guide and map remain usable if indexing times out.
 
@@ -59,7 +60,7 @@ The workspace includes search, analysis progress and cancellation, documentation
 
 Local development uses SQLite in ignored .data storage. For private hosted history, configure Supabase with the migration and server settings in [DEPLOYMENT.md](DEPLOYMENT.md#supabase-history). The legacy DATABASE_URL and SQLite modes store source snapshots and completed conversations locally to their configured databases.
 
-With Supabase, a signed-in Clerk user can read and delete their own repository history. CodeLens stores a keyed account identifier, job timestamps and status, and encrypted repository links, names, and analysis summaries. The server fetches source previews from the pinned GitHub commit as needed. Raw source blobs, chunks, and chat transcripts are excluded from Supabase. Optional Gemini, Groq, and Pinecone features send redacted source excerpts or chunks and, for chat, the current question to those providers. Pinecone is used for vector embeddings and source references.
+With Supabase, each signed-in Clerk user has a workspace with a pseudonymous account ID, review history, and saved conversations. CodeLens encrypts repository links, names, analysis summaries, and conversation messages before writing them to Supabase. It fetches source previews from the pinned GitHub commit. Optional Gemini, Groq, and Pinecone features send redacted source excerpts or chunks and, for chat, the current conversation to those providers. Pinecone is used for vector embeddings and source references.
 
 The app has no admin history view. Supabase client roles have no access to the workspace schema. Database operators with privileged access can see operational metadata and ciphertext. Decrypting repository history also requires the separate application key. Deletion removes the live history record and any associated Pinecone namespace. Provider backups can retain prior records according to their retention settings.
 

@@ -35,9 +35,7 @@ export async function GET(
     const owner = await actor(),
       { id } = await context.params,
       store = await workspaceStore(owner);
-    await store.quota(owner, "read", 120, 60_000);
-    await store.expire(owner, id);
-    const repo = await store.get(owner, id);
+    const repo = await store.readReport(owner, id);
     if (resumable(repo)) after(() => runIngestion(owner, id));
     const data = repo.data;
     const assets =

@@ -1,6 +1,6 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
-import { database, type Database } from "./database";
+import { createHash, randomUUID } from "node:crypto";
+import { database, type Database, type Query } from "./database";
 import { AppError } from "./errors";
 import { deleteNamespace } from "./vectors";
 import type {
@@ -11,6 +11,15 @@ import type {
 } from "../types";
 
 function record(row: Record<string, unknown>): RepositoryRecord {
+  let data: RepositoryRecord["data"] = null;
+  if (row.data) {
+    try {
+      data = JSON.parse(String(row.data));
+    } catch {
+      // Corrupted data - treat as null instead of crashing
+      data = null;
+    }
+  }
   return {
     id: String(row.id),
     ownerId: String(row.owner_id),
@@ -25,19 +34,31 @@ function record(row: Record<string, unknown>): RepositoryRecord {
     attempts: Number(row.attempts),
     leaseToken: row.lease_token ? String(row.lease_token) : null,
     leaseUntil: Number(row.lease_until),
-    data: row.data ? JSON.parse(String(row.data)) : null,
+    data,
   };
 }
 export function summary(repo: RepositoryRecord): RepositorySummary {
   const {
-    data: _data,
+    data,
     ownerId: _owner,
     leaseToken: _token,
     leaseUntil: _until,
     ...result
   } = repo;
-  return result;
+  return {
+    ...result,
+    languages: data?.languages ?? {},
+    techStack: data?.techStack ?? [],
+  };
 }
+
+function quotaExceeded() {
+  return new AppError(
+    "Workspace request limit reached. Please try again later.",
+    429,
+  );
+}
+
 export class WorkspaceStore {
   constructor(private db: Database) {}
   get historyOnly() {
@@ -61,54 +82,152 @@ export class WorkspaceStore {
   private protect(owner: string, id: string, field: string, value: string) {
     return this.db.historyEncryption?.seal(owner, id, field, value) ?? value;
   }
-  async list(owner: string) {
-    return (
-      await this.db.query(
-        "SELECT id,owner_id,url,name,status,stage,progress,error,created_at,updated_at,attempts,lease_token,lease_until FROM repositories WHERE owner_id=$1 ORDER BY created_at DESC, id DESC",
-        [owner],
-      )
-    ).map((row) => summary(this.repository(row)));
+  async recordAccountActivity(owner: string, query = this.db.query) {
+    if (!this.db.scope) return;
+    const now = Date.now();
+    await query(
+      `INSERT INTO accounts (owner_id,created_at,last_seen_at) VALUES ($1,$2,$2)
+       ON CONFLICT (owner_id) DO UPDATE SET last_seen_at=excluded.last_seen_at
+       WHERE accounts.last_seen_at < excluded.last_seen_at - 60000`,
+      [owner, now],
+    );
   }
-  async get(owner: string, id: string) {
-    const rows = await this.db.query(
+  async list(owner: string, query = this.db.query) {
+    // Fetch all repositories and deduplicate by url_hash (only for non-NULL url_hash),
+    // keeping only the latest per URL. Records without url_hash are kept as-is.
+    const rows = await query(
+      `WITH ranked AS (
+         SELECT
+           id, owner_id, url, name, status, stage, progress, error, created_at, updated_at,
+           attempts, lease_token, lease_until, data, url_hash,
+           CASE
+             WHEN url_hash IS NOT NULL
+             THEN ROW_NUMBER() OVER (PARTITION BY owner_id, url_hash ORDER BY created_at DESC, id DESC)
+             ELSE 1
+           END as rn
+         FROM repositories
+         WHERE owner_id = $1
+       )
+       SELECT id, owner_id, url, name, status, stage, progress, error, created_at, updated_at,
+              attempts, lease_token, lease_until, data, url_hash
+       FROM ranked
+       WHERE rn = 1
+       ORDER BY created_at DESC, id DESC`,
+      [owner],
+    );
+    return rows.map((row) => summary(this.repository(row)));
+  }
+  private async find(owner: string, id: string, query: Query) {
+    const [row] = await query(
       "SELECT * FROM repositories WHERE owner_id=$1 AND id=$2",
       [owner, id],
     );
-    if (!rows[0]) throw new AppError("Repository not found.", 404);
-    return this.repository(rows[0]);
+    return row ? this.repository(row) : null;
   }
-  async create(owner: string, url: string, name: string) {
-    const release = await this.lockChat(
+  async get(owner: string, id: string) {
+    const repo = await this.find(owner, id, this.db.query);
+    if (!repo) throw new AppError("Repository not found.", 404);
+    return repo;
+  }
+  async readHistory(owner: string) {
+    return this.withQuotas(owner, [["read", 120, 60_000]], async (query) => {
+      await this.recordAccountActivity(owner, query);
+      return this.list(owner, query);
+    });
+  }
+  async readReport(owner: string, id: string) {
+    const repo = await this.withQuotas(
       owner,
-      "create-ingestion",
-      "Another analysis is being scheduled. Please try again.",
+      [["read", 120, 60_000]],
+      async (query) => {
+        await this.expire(owner, id, query);
+        return this.find(owner, id, query);
+      },
     );
-    try {
-      const active = await this.db.query(
-        "SELECT id FROM repositories WHERE owner_id=$1 AND status IN ('queued','processing')",
-        [owner],
+    if (!repo) throw new AppError("Repository not found.", 404);
+    return repo;
+  }
+  async create(owner: string, url: string, name: string, requestId?: string) {
+    const id = requestId
+      ? createHash("sha256")
+          .update(owner + "\0" + requestId)
+          .digest("hex")
+      : randomUUID();
+    const normalizedUrl = url.toLowerCase();
+    const urlHash =
+      this.db.historyEncryption?.repositoryUrlHash(owner, normalizedUrl) ??
+      createHash("sha256").update(normalizedUrl).digest("hex");
+    const result = await this.db.transaction(async (query) => {
+      // SQLite already serializes writers with BEGIN IMMEDIATE.
+      if (this.db.dialect === "postgresql")
+        await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          owner,
+        ]);
+      const candidates = await query(
+        "SELECT id,owner_id,url,name,status,stage,progress,error,created_at,updated_at,attempts,lease_token,lease_until FROM repositories WHERE owner_id=$1 AND (id=$2 OR status IN ('queued','processing'))",
+        [owner, id],
       );
-      if (active.length >= 2)
+      const existing = candidates.map((row) => this.repository(row));
+      const replay = existing.find((repo) => repo.id === id);
+      if (replay && replay.url.toLowerCase() !== normalizedUrl)
+        throw new AppError(
+          "This analysis request belongs to a different repository.",
+          409,
+        );
+      if (replay) return replay;
+      if (existing.length >= 2)
         throw new AppError(
           "Two analyses are already running. Wait for one to finish or cancel it.",
           429,
         );
-      const id = randomUUID(),
-        now = Date.now();
-      const rows = await this.db.query(
-        "INSERT INTO repositories (id,owner_id,url,name,status,stage,progress,created_at,updated_at) VALUES ($1,$2,$3,$4,'queued','Waiting to start',0,$5,$5) RETURNING *",
+      if (
+        !(await this.consumeQuotas(
+          owner,
+          [
+            ["ingestion-hour", 10, 3_600_000],
+            ["ingestion-day", 30, 86_400_000],
+          ],
+          query,
+        ))
+      )
+        return null;
+      await this.recordAccountActivity(owner, query);
+      const now = Date.now();
+      const rows = await query(
+        "INSERT INTO repositories (id,owner_id,url,name,status,stage,progress,created_at,updated_at,url_hash) VALUES ($1,$2,$3,$4,'queued','Waiting to start',0,$5,$5,$6) RETURNING *",
         [
           id,
           owner,
           this.protect(owner, id, "url", url),
           this.protect(owner, id, "name", name),
           now,
+          urlHash,
         ],
       );
+      // Only a new, accepted analysis replaces finished reports for this URL.
+      const previous = await query(
+        "SELECT * FROM repositories WHERE owner_id=$1 AND url_hash=$2 AND status NOT IN ('queued', 'processing')",
+        [owner, urlHash],
+      );
+      for (const row of previous) {
+        const repo = this.repository(row);
+        if (repo.data?.namespace) await deleteNamespace(repo.data.namespace);
+        await query(
+          "DELETE FROM conversations WHERE owner_id=$1 AND repository_id=$2",
+          [owner, repo.id],
+        );
+        await query("DELETE FROM chat_locks WHERE bucket=$1", [
+          `${owner}:${repo.id}`,
+        ]);
+        await query("DELETE FROM repositories WHERE owner_id=$1 AND id=$2", [
+          owner,
+          repo.id,
+        ]);
+      }
       return this.repository(rows[0]);
-    } finally {
-      await release();
-    }
+    });
+    if (!result) throw quotaExceeded();
+    return result;
   }
   async claim(owner: string, id: string) {
     const now = Date.now();
@@ -205,11 +324,10 @@ export class WorkspaceStore {
       if (!row) throw new AppError("Repository not found.", 404);
       const namespace = this.repository(row).data?.namespace;
       if (namespace) await deleteNamespace(namespace);
-      if (!this.historyOnly)
-        await query(
-          "DELETE FROM conversations WHERE owner_id=$1 AND repository_id=$2",
-          [owner, id],
-        );
+      await query(
+        "DELETE FROM conversations WHERE owner_id=$1 AND repository_id=$2",
+        [owner, id],
+      );
       await query("DELETE FROM chat_locks WHERE bucket=$1", [`${owner}:${id}`]);
       await query("DELETE FROM repositories WHERE owner_id=$1 AND id=$2", [
         owner,
@@ -217,10 +335,10 @@ export class WorkspaceStore {
       ]);
     });
   }
-  async expire(owner: string, id: string) {
+  async expire(owner: string, id: string, query = this.db.query) {
     // A worker that already committed the source snapshot can leave it usable
     // even if the host terminated it during provider work.
-    await this.db.query(
+    await query(
       `UPDATE repositories SET status='ready',stage='Source snapshot ready',
         error=NULL,progress=100,updated_at=$1 WHERE id=$2 AND owner_id=$3 AND data IS NOT NULL
         AND ((status='processing' AND lease_until<$1) OR
@@ -232,38 +350,62 @@ export class WorkspaceStore {
         "Analysis reached the server's execution timeout.",
       ],
     );
-    await this.db.query(
+    await query(
       "UPDATE repositories SET status='failed',stage='Interrupted',error='Analysis was interrupted. Retry to start a new analysis.',updated_at=$1 WHERE id=$2 AND owner_id=$3 AND status='processing' AND lease_until<$1 AND attempts>=3",
       [Date.now(), id, owner],
     );
   }
   async quota(owner: string, action: string, limit: number, windowMs: number) {
-    const now = Date.now(),
-      bucket = `${owner}:${action}:${Math.floor(now / windowMs)}`;
-    const rows = await this.db.query(
-      "INSERT INTO quotas(bucket,count,expires_at) VALUES($1,1,$2) ON CONFLICT(bucket) DO UPDATE SET count=quotas.count+1 RETURNING count",
-      [bucket, now + windowMs],
+    await this.withQuotas(owner, [[action, limit, windowMs]], async () => {});
+  }
+  private async withQuotas<T>(
+    owner: string,
+    rules: [action: string, limit: number, windowMs: number][],
+    work: (query: Query) => Promise<T>,
+  ) {
+    const result = await this.db.transaction(async (query) => {
+      if (!(await this.consumeQuotas(owner, rules, query))) return null;
+      return { value: await work(query) };
+    });
+    if (!result) throw quotaExceeded();
+    return result.value;
+  }
+  private async consumeQuotas(
+    owner: string,
+    rules: [action: string, limit: number, windowMs: number][],
+    query: Query,
+  ) {
+    const now = Date.now();
+    const buckets = rules.map(([action, limit, windowMs]) => ({
+      key: `${owner}:${action}:${Math.floor(now / windowMs)}`,
+      expires: now + windowMs,
+      limit,
+    }));
+    const values = buckets
+      .map((_, i) => `($${2 * i + 1},1,$${2 * i + 2})`)
+      .join(",");
+    const counts = await query(
+      `INSERT INTO quotas(bucket,count,expires_at) VALUES ${values}
+       ON CONFLICT(bucket) DO UPDATE SET count=quotas.count+1 RETURNING bucket,count`,
+      buckets.flatMap(({ key, expires }) => [key, expires]),
     );
-    if (Number(rows[0].count) > limit)
-      throw new AppError(
-        "Workspace request limit reached. Please try again later.",
-        429,
-      );
-    await this.db.query("DELETE FROM quotas WHERE expires_at<$1", [
-      now - windowMs,
-    ]);
+    await query("DELETE FROM quotas WHERE expires_at<$1", [now]);
+    return buckets.every(
+      ({ key, limit }) =>
+        Number(counts.find((row) => row.bucket === key)?.count) <= limit,
+    );
   }
   async messages(owner: string, id: string): Promise<ChatMessage[]> {
-    if (this.historyOnly) {
-      await this.get(owner, id);
-      return [];
-    }
     const rows = await this.db.query(
       "SELECT c.messages FROM repositories r LEFT JOIN conversations c ON c.owner_id=r.owner_id AND c.repository_id=r.id WHERE r.owner_id=$1 AND r.id=$2",
       [owner, id],
     );
     if (!rows[0]) throw new AppError("Repository not found.", 404);
-    return rows[0].messages ? JSON.parse(String(rows[0].messages)) : [];
+    const saved = rows[0].messages;
+    if (typeof saved !== "string") return [];
+    const text =
+      this.db.historyEncryption?.open(owner, id, "messages", saved) ?? saved;
+    return JSON.parse(text);
   }
   async saveMessages(owner: string, id: string, messages: ChatMessage[]) {
     await this.db.transaction(async (query) => {
@@ -273,7 +415,6 @@ export class WorkspaceStore {
         [owner, id],
       );
       if (!repo) throw new AppError("Repository not found.", 404);
-      if (this.historyOnly) return;
       if (messages.length === 0)
         await query(
           "DELETE FROM conversations WHERE owner_id=$1 AND repository_id=$2",
@@ -282,7 +423,17 @@ export class WorkspaceStore {
       else
         await query(
           "INSERT INTO conversations(repository_id,owner_id,messages,updated_at) VALUES($1,$2,$3,$4) ON CONFLICT(repository_id,owner_id) DO UPDATE SET messages=excluded.messages,updated_at=excluded.updated_at",
-          [id, owner, JSON.stringify(messages.slice(-40)), Date.now()],
+          [
+            id,
+            owner,
+            this.protect(
+              owner,
+              id,
+              "messages",
+              JSON.stringify(messages.slice(-40)),
+            ),
+            Date.now(),
+          ],
         );
     });
   }
