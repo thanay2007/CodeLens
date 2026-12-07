@@ -2,7 +2,12 @@ import "server-only";
 import { parseGitHubUrl } from "../github-url";
 import { setTimeout as delay } from "node:timers/promises";
 import { AppError } from "./errors";
-import { eligiblePath, languageFor, sanitizeSource } from "./source-analysis";
+import {
+  eligiblePath,
+  filePriority,
+  languageFor,
+  sanitizeSource,
+} from "./source-analysis";
 import type {
   Finding,
   RepositoryEntry,
@@ -11,11 +16,13 @@ import type {
 } from "../types";
 
 type TreeFile = {
+  size?: number;
   type: string;
   path: string;
   sha: string;
   mode: string;
 };
+const maxScanFileBytes = 4 * 1024 * 1024;
 export async function limitedResponse(response: Response, limit: number) {
   if (Number(response.headers.get("content-length")) > limit)
     throw new AppError("GitHub response exceeded the allowed size.", 422);
@@ -40,7 +47,7 @@ export class GitHubClient {
     private signal: AbortSignal,
     private fetcher: typeof fetch = fetch,
   ) {}
-  async source(url: string, sha: string, path: string) {
+  async source(url: string, sha: string, path: string, scan = false) {
     const segments = path.split("/");
     if (
       !/^[a-f0-9]{40}$/.test(sha) ||
@@ -84,11 +91,15 @@ export class GitHubClient {
     const stream = response.body?.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let raw = "";
+    let bytes = 0;
     if (stream) {
       try {
         while (true) {
           const { done, value } = await stream.read();
           if (done) break;
+          bytes += value.byteLength;
+          if (scan && bytes > maxScanFileBytes)
+            throw new AppError("File deferred to Code Tour.", 413);
           if (value.includes(0)) return null;
           try {
             raw += decoder.decode(value, { stream: true });
@@ -171,6 +182,7 @@ export class GitHubClient {
       if (item.type === "blob" || item.type === "commit") {
         files.push({
           path: prefix + item.path,
+          size: item.size,
           kind:
             item.type === "commit"
               ? "submodule"
@@ -242,6 +254,12 @@ export class GitHubClient {
     const findings: Finding[] = [];
     const total = snapshot.files.length;
     const stop = new AbortController();
+    const ranked = [...snapshot.files].sort(
+      (a, b) => filePriority(b.path) - filePriority(a.path),
+    );
+    const scanDeadline = Date.now() + 125_000;
+    let scannedBytes = 0;
+    let lastFailure: unknown;
     const reader = new GitHubClient(
       AbortSignal.any([this.signal, stop.signal]),
       this.fetcher,
@@ -250,24 +268,47 @@ export class GitHubClient {
     for (let start = 0; start < total; start += 12) {
       try {
         const results = await Promise.all(
-          snapshot.files.slice(start, start + 12).map(async (entry) => {
+          ranked.slice(start, start + 12).map(async (entry) => {
             if (entry.kind !== "file") return null;
             if (!eligiblePath(entry.path)) {
               entry.preview = "protected";
               return null;
             }
-            const result = await reader.source(
-              snapshot.repository.url,
-              snapshot.sha,
-              entry.path,
-            );
-            entry.preview = result ? "text" : "binary";
-            return result;
+            if ((entry.size ?? 0) > maxScanFileBytes) {
+              entry.preview = "deferred";
+              return null;
+            }
+            if (
+              scannedBytes >= 32 * 1024 * 1024 ||
+              (files.length && Date.now() >= scanDeadline)
+            ) {
+              entry.preview = "deferred";
+              return null;
+            }
+            try {
+              const result = await reader.source(
+                snapshot.repository.url,
+                snapshot.sha,
+                entry.path,
+                true,
+              );
+              entry.preview = result ? "text" : "binary";
+              return result;
+            } catch (error) {
+              this.signal.throwIfAborted();
+              if (error instanceof AppError && error.status === 429)
+                throw error;
+              entry.preview = "deferred";
+              if (!(error instanceof AppError && error.status === 413))
+                lastFailure = error;
+              return null;
+            }
           }),
         );
         for (const result of results) {
           if (!result) continue;
           files.push(result.file);
+          scannedBytes += Buffer.byteLength(result.file.content);
           findings.push(...result.findings);
         }
         await progress(Math.min(start + 12, total), total);
@@ -276,6 +317,7 @@ export class GitHubClient {
         throw error;
       }
     }
+    if (!files.length && lastFailure) throw lastFailure;
     return {
       files,
       findings,

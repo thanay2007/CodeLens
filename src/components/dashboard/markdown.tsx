@@ -22,6 +22,13 @@ import cpp from "react-syntax-highlighter/dist/esm/languages/prism/cpp";
 import csharp from "react-syntax-highlighter/dist/esm/languages/prism/csharp";
 import docker from "react-syntax-highlighter/dist/esm/languages/prism/docker";
 import toml from "react-syntax-highlighter/dist/esm/languages/prism/toml";
+import c from "react-syntax-highlighter/dist/esm/languages/prism/c";
+import ruby from "react-syntax-highlighter/dist/esm/languages/prism/ruby";
+import php from "react-syntax-highlighter/dist/esm/languages/prism/php";
+import swift from "react-syntax-highlighter/dist/esm/languages/prism/swift";
+import kotlin from "react-syntax-highlighter/dist/esm/languages/prism/kotlin";
+import powershell from "react-syntax-highlighter/dist/esm/languages/prism/powershell";
+import scss from "react-syntax-highlighter/dist/esm/languages/prism/scss";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 
 const grammars = {
@@ -41,6 +48,13 @@ const grammars = {
   rust,
   java,
   cpp,
+  c,
+  ruby,
+  php,
+  swift,
+  kotlin,
+  powershell,
+  scss,
   csharp,
   docker,
   toml,

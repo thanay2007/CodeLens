@@ -19,7 +19,11 @@ export async function GET(
     if (!data || !path) throw new AppError("File not found.", 404);
     const cached = data.files.find((file) => file.path === path);
     const entry = data.repository.entries?.find((item) => item.path === path);
-    if (!cached && (entry?.kind !== "file" || entry.preview !== "text"))
+    if (
+      !cached &&
+      (entry?.kind !== "file" ||
+        (entry.preview !== "text" && entry.preview !== "deferred"))
+    )
       throw new AppError("A text preview is unavailable for this entry.", 404);
     const file =
       cached ??

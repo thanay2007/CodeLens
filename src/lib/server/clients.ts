@@ -17,7 +17,7 @@ export async function withModel<T>(
     {
       name: "gemini" as const,
       key: process.env.GEMINI_API_KEY,
-      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+      model: process.env.GEMINI_MODEL || "gemini-3.1-flash-lite",
     },
     {
       name: "groq" as const,

@@ -66,6 +66,14 @@ function role(name: string) {
 export function sourceSymbols(file: SourceFile) {
   const symbols: { title: string; description: string }[] = [];
   for (const match of file.content.matchAll(
+    /^\s*export\s+(?:const|let)\s+(\w+)\s*=\s*(?:async\s+)?(?:\([^)]*\)|\w+)\s*=>/gm,
+  )) {
+    symbols.push({
+      title: match[1],
+      description: `Other modules can import ${match[1]} from ${file.path}. Open the source to follow its arguments and return value.`,
+    });
+  }
+  for (const match of file.content.matchAll(
     /(?:@[\w.]+\.|\b(?:app|router|server)\.)(get|post|put|patch|delete|options|head)\(\s*["'](\/[^"'\r\n]*)["']/gi,
   )) {
     const method = match[1].toUpperCase();
@@ -124,7 +132,7 @@ export function sourceArchitecture(data: RepositoryData) {
         }));
   for (const file of files) {
     if (
-      !/\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|rb|php|swift|kt|vue|svelte|sql|prisma|graphql)$/i.test(
+      !/\.(?:[cm]?[jt]sx?|py|go|rs|java|c|h|cpp|cc|hpp|cxx|cs|rb|php|swift|kts?|ps1|sh|vue|svelte|sql|prisma|graphql|html?|css|md)$/i.test(
         file.path,
       )
     )

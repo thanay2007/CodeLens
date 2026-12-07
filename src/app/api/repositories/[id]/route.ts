@@ -18,6 +18,7 @@ export async function DELETE(
     const { id } = await context.params;
     const store = await workspaceStore(owner);
     await store.delete(owner, id);
+    after(() => store.flushVectorCleanup(owner));
     return Response.json(
       { deleted: true },
       { headers: { "Cache-Control": "no-store" } },
@@ -35,26 +36,19 @@ export async function GET(
     const owner = await actor(),
       { id } = await context.params,
       store = await workspaceStore(owner);
-    await store.quota(owner, "read", 120, 60_000);
-    await store.expire(owner, id);
-    const repo = await store.get(owner, id);
-    if (resumable(repo)) after(() => runIngestion(owner, id));
+    const repo = await store.readReport(owner, id);
+    if (resumable(repo))
+      after(async () => {
+        await runIngestion(owner, id, store);
+        await store.flushVectorCleanup(owner);
+      });
     const data = repo.data;
     const assets =
       data &&
       (() => {
         if (!data.assets) return describeRepository(data);
-        if (data.assets.architectureTree) return data.assets;
-        if (!data.files.length)
-          return { ...data.assets, architectureTree: sourceArchitecture(data) };
-        const guide = describeRepository(data);
-        return data.assets.generatedBy
-          ? {
-              ...data.assets,
-              architectureTree: guide.architectureTree,
-              flows: guide.flows,
-            }
-          : guide;
+        if (data.assets.architectureTree?.length) return data.assets;
+        return { ...data.assets, architectureTree: sourceArchitecture(data) };
       })();
     return Response.json(
       {

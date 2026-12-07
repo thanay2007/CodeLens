@@ -1,7 +1,12 @@
 import "server-only";
 import { GitHubClient } from "./github";
 import { workspaceStore, type WorkspaceStore } from "./store";
-import { chunkFiles, detectStack, selectCoreFiles } from "./source-analysis";
+import {
+  chunkFiles,
+  detectStack,
+  selectCoreFiles,
+  selectEmbeddingChunks,
+} from "./source-analysis";
 import { generateAssets } from "./generation";
 import { describeRepository } from "./repository-insights";
 import { configuration } from "./access";
@@ -41,19 +46,21 @@ export async function runIngestion(
     stage: string,
     data?: RepositoryData,
   ) {
-    await db.checkLease(repo!);
     await db.save(repo!, { progress, stage, data });
   }
   try {
     const github = deps.github(signal);
     const snapshot = await github.snapshot(repo.url);
     await update(8, "Reading committed files");
-    const source = await github.contents(snapshot, async (done, total) =>
-      update(
+    let lastProgress = 0;
+    const source = await github.contents(snapshot, async (done, total) => {
+      if (done !== total && Date.now() - lastProgress < 3000) return;
+      lastProgress = Date.now();
+      await update(
         8 + Math.round((done / total) * 35),
         `Scanning repository entries · ${done}/${total}`,
-      ),
-    );
+      );
+    });
     const languages: Record<string, number> = {};
     for (const file of source.files)
       languages[file.language] = (languages[file.language] || 0) + file.lines;
@@ -76,10 +83,15 @@ export async function runIngestion(
     };
     if (source.skippedFiles)
       data.warnings.push(
-        `${source.skippedFiles} entries are listed in Code Tour without an inline source preview (binary, protected, symlink, or submodule).`,
+        `${source.skippedFiles} entries were not scanned. Code Tour lists every entry and can load deferred text files on demand.`,
       );
     data.assets = describeRepository(data);
-    await update(52, "Mapping repository components", data);
+    await db.save(repo, {
+      progress: 52,
+      stage: "Mapping repository components",
+      data,
+      indexSource: true,
+    });
     if (
       (deps.services.gemini || deps.services.groq) &&
       deadline - Date.now() > 22_000
@@ -111,21 +123,29 @@ export async function runIngestion(
     ) {
       try {
         const budget = optionalWorkSignal();
-        const chunks = await chunkFiles(source.files, budget);
-        data.chunks = chunks;
+        data.chunks = await chunkFiles(source.files, budget);
+        const chunks = selectEmbeddingChunks(data.chunks);
         if (chunks.length) {
+          let lastWrite = 0;
           data.namespace = await deps.index(
             repo,
             chunks,
             budget,
-            async (done) =>
-              update(
+            async (done) => {
+              if (Date.now() - lastWrite < 8000 && done < chunks.length) return;
+              lastWrite = Date.now();
+              await update(
                 75 + Math.round((done / Math.max(1, chunks.length)) * 22),
                 `Indexing embeddings · ${done}/${chunks.length}`,
-              ),
+              );
+            },
           );
           data.embeddingModel = embeddingModel();
           completedNamespace = data.namespace;
+          if (chunks.length < data.chunks.length)
+            data.warnings.push(
+              `Semantic search indexes ${chunks.length} representative passages across the repository. Code Tour lists all ${data.repository.fileCount} entries.`,
+            );
         }
       } catch (error) {
         data.warnings.push(
