@@ -1,0 +1,59 @@
+.branches {
+  display: flex;
+  flex-direction: column;
+}
+
+.branch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 7px 0 7px 22px;
+}
+
+.children {
+  position: relative;
+  margin-left: 22px;
+  transform-origin: left center;
+}
+
+.branch > .children {
+  overflow: clip;
+  overflow-clip-margin: 22px;
+}
+
+.branch::before,
+.branch::after,
+.children::before {
+  position: absolute;
+  content: "";
+  pointer-events: none;
+  background: rgb(167 139 250 / 35%);
+}
+
+.branch::before {
+  inset: 0 auto 0 0;
+  width: 1px;
+}
+
+.branch:first-child::before {
+  top: 50%;
+}
+
+.branch:last-child::before {
+  bottom: 50%;
+}
+
+.branch::after,
+.children::before {
+  top: 50%;
+  width: 22px;
+  height: 1px;
+}
+
+.branch::after {
+  left: 0;
+}
+
+.children::before {
+  right: 100%;
+}

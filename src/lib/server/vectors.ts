@@ -71,14 +71,14 @@ export async function indexChunks(
     throw error;
   }
 }
-export async function deleteNamespace(namespace: string) {
+export async function deleteNamespace(namespace: string, signal?: AbortSignal) {
   if (!process.env.PINECONE_API_KEY || !process.env.PINECONE_INDEX)
     throw new AppError(
       "Configure the snapshot's Pinecone index to delete its embeddings.",
       503,
     );
   try {
-    await getPinecone()
+    await getPinecone(signal)
       .index(process.env.PINECONE_INDEX)
       .namespace(namespace)
       .deleteAll();

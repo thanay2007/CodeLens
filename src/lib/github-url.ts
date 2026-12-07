@@ -23,7 +23,7 @@ export function parseGitHubUrl(input: string): { owner: string; repo: string } {
     );
   }
   const [owner, rawRepo] = parts;
-  const repo = rawRepo.replace(/\.git$/, "");
+  const repo = rawRepo.replace(/\.git$/i, "");
   if (
     !/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/.test(owner) ||
     !/^[a-zA-Z0-9_.-]{1,100}$/.test(repo) ||

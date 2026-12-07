@@ -1,14 +1,19 @@
 "use client";
 
 import { useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ArrowRight,
-  ChevronDown,
   ChevronRight,
   FileCode2,
   Network,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Plus,
 } from "lucide-react";
 import type { ArchitectureFlow, ArchitectureNode } from "@/lib/types";
+import styles from "./architecture-explorer.module.css";
 
 export function ArchitectureExplorer({
   nodes,
@@ -23,6 +28,9 @@ export function ArchitectureExplorer({
 }) {
   const [expanded, setExpanded] = useState(new Set<string>());
   const [selectedId, setSelectedId] = useState<string>();
+  const [minimized, setMinimized] = useState(false);
+  const [zoom, setZoom] = useState(100);
+  const reduceMotion = useReducedMotion();
   const byId = new Map<string, ArchitectureNode>();
   const pending = [...nodes];
   while (pending.length) {
@@ -37,17 +45,20 @@ export function ArchitectureExplorer({
       )
     : flows;
   const structure = (branches: ArchitectureNode[]) => (
-    <ul className="ml-4 space-y-3 border-l border-violet-400/25 pl-5">
+    <ul className={styles.branches}>
       {branches.map((node) => {
         const expandable = node.children.length > 0;
         const open = expanded.has(node.id);
         const chosen = selected?.id === node.id;
         return (
-          <li className="relative" key={node.id}>
-            <span
-              aria-hidden="true"
-              className="absolute -left-5 top-5 w-5 border-t border-violet-400/30"
-            />
+          <motion.li
+            className={styles.branch}
+            key={node.id}
+            layout={reduceMotion ? false : "position"}
+            transition={{
+              layout: { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
+            }}
+          >
             <button
               type="button"
               aria-expanded={expandable ? open : undefined}
@@ -63,28 +74,49 @@ export function ArchitectureExplorer({
                   });
               }}
               className={
-                "flex max-w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-xs font-medium transition " +
+                "flex min-h-11 w-44 shrink-0 items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-violet-300 sm:w-48 " +
                 (chosen
                   ? "border-violet-400/65 bg-[#291f42] text-violet-100"
                   : "border-white/10 bg-[#191722] text-zinc-200 hover:border-violet-400/45")
               }
             >
               {expandable ? (
-                open ? (
-                  <ChevronDown size={15} className="shrink-0 text-violet-300" />
-                ) : (
-                  <ChevronRight
-                    size={15}
-                    className="shrink-0 text-violet-300"
-                  />
-                )
+                <ChevronRight
+                  size={15}
+                  className={`shrink-0 text-violet-300 motion-safe:transition-transform ${open ? "rotate-90" : ""}`}
+                />
               ) : (
                 <span className="mx-1 size-1.5 shrink-0 rounded-full bg-cyan-300/75" />
               )}
-              <span className="break-words">{node.title}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {node.title}
+              </span>
             </button>
-            {open && <div className="pt-3">{structure(node.children)}</div>}
-          </li>
+            <AnimatePresence initial={false}>
+              {open && (
+                <motion.div
+                  className={styles.children}
+                  initial={{
+                    opacity: 0,
+                    height: reduceMotion ? "auto" : 0,
+                    x: reduceMotion ? 0 : -10,
+                  }}
+                  animate={{ opacity: 1, x: 0, height: "auto" }}
+                  exit={{
+                    opacity: 0,
+                    height: reduceMotion ? "auto" : 0,
+                    x: reduceMotion ? 0 : -10,
+                  }}
+                  transition={{
+                    duration: reduceMotion ? 0 : 0.32,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                >
+                  {structure(node.children)}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.li>
         );
       })}
     </ul>
@@ -92,23 +124,91 @@ export function ArchitectureExplorer({
 
   return (
     <div>
-      <p className="border-b border-white/8 px-5 py-3 text-xs leading-5 text-zinc-400">
-        Click a node to expand its branches and see what it does.
-      </p>
-      <div className="grid lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-        <nav
-          aria-label="Architecture branches"
-          className="diagram-grid max-h-[65vh] overflow-auto p-5 sm:p-6"
-        >
-          <div className="mb-4 flex w-fit max-w-full items-center gap-2.5 rounded-lg border border-violet-300/30 bg-[#261c3e] px-3 py-2.5 text-sm font-medium text-violet-100">
-            <Network size={16} className="shrink-0" />{" "}
-            <span className="break-all">{repository}</span>
-          </div>
-          {structure(nodes)}
-        </nav>
+      {!minimized && (
+        <p className="border-b border-white/8 px-5 py-3 text-xs leading-5 text-zinc-400">
+          Click a node to expand its branches to the right. Scroll to follow
+          deeper branches.
+        </p>
+      )}
+      <div className="min-w-0">
+        <div className="flex items-center justify-end gap-3 border-b border-white/8 px-5 py-2">
+          {!minimized && (
+            <div
+              className="flex items-center gap-1 text-xs text-zinc-400"
+              aria-label="Architecture zoom"
+            >
+              <button
+                type="button"
+                aria-label="Zoom out"
+                disabled={zoom <= 50}
+                onClick={() => setZoom((value) => Math.max(50, value - 10))}
+                className="rounded-md p-2 hover:bg-white/5 disabled:opacity-35"
+              >
+                <Minus size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="Reset zoom"
+                onClick={() => setZoom(100)}
+                className="min-w-12 rounded-md px-1 py-2 tabular-nums hover:bg-white/5"
+              >
+                {zoom}%
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                disabled={zoom >= 175}
+                onClick={() => setZoom((value) => Math.min(175, value + 10))}
+                className="rounded-md p-2 hover:bg-white/5 disabled:opacity-35"
+              >
+                <Plus size={16} />
+              </button>
+            </div>
+          )}
+          <button
+            onClick={() => setMinimized(!minimized)}
+            aria-label={minimized ? "Maximize diagram" : "Minimize diagram"}
+            className="p-1.5 rounded-lg hover:bg-white/5 transition-colors text-zinc-400 hover:text-zinc-200"
+            title={minimized ? "Maximize" : "Minimize"}
+          >
+            {minimized ? <Maximize2 size={16} /> : <Minimize2 size={16} />}
+          </button>
+        </div>
+        <AnimatePresence mode="popLayout">
+          {!minimized && (
+            <motion.div
+              key="expanded"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <div className="min-w-0">
+                <nav
+                  aria-label="Architecture branches"
+                  tabIndex={0}
+                  className="diagram-grid max-h-[65vh] overflow-auto p-5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-violet-300 sm:p-6"
+                >
+                  <div
+                    className="flex min-h-56 w-max items-center"
+                    style={{ zoom: zoom / 100 }}
+                  >
+                    <div className="flex w-44 shrink-0 items-center gap-2.5 rounded-lg border border-violet-300/40 bg-[#261c3e] px-3 py-3 text-sm font-medium text-violet-100 sm:w-52">
+                      <Network size={16} className="shrink-0" />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        {repository}
+                      </span>
+                    </div>
+                    <div className={styles.children}>{structure(nodes)}</div>
+                  </div>
+                </nav>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <aside
           aria-label="Architecture details"
-          className="max-h-[65vh] space-y-5 overflow-auto border-t border-white/8 p-5 lg:border-l lg:border-t-0 sm:p-6"
+          className="space-y-5 border-t border-white/8 p-5 sm:p-6"
         >
           {selected ? (
             <>

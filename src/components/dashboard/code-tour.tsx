@@ -148,7 +148,9 @@ export function CodeTour({
   const lines = useMemo(() => code?.split("\n") ?? [], [code]);
   const pageSize = 1000;
   const pageCount = Math.max(1, Math.ceil(lines.length / pageSize));
-  const previewable = entry?.kind === "file" && entry.preview === "text";
+  const previewable =
+    entry?.kind === "file" &&
+    (entry.preview === "text" || entry.preview === "deferred");
   const loading = Boolean(
     path && previewable && repositoryId && !result && !error,
   );

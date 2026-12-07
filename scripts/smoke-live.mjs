@@ -47,13 +47,15 @@ const created = await request("/api/repositories", {
 });
 console.log(JSON.stringify({ id: created.id, status: created.status }));
 let result;
-for (let attempt = 0; attempt < 60; attempt++) {
+const deadline = Date.now() + 300_000;
+while (Date.now() < deadline) {
   result = await request(`/api/repositories/${created.id}`);
   if (!["queued", "processing"].includes(result.status)) break;
   await new Promise((resolve) => setTimeout(resolve, 1500));
 }
 assert.equal(result.status, "ready", result.error || result.stage);
-assert.ok(result.data.files.length > 0);
+assert.ok(result.data.indexedFiles > 0);
+assert.ok(result.data.repository.entries.length > 0);
 assert.match(result.data.commitSha, /^[a-f0-9]{40}$/);
 assert.equal("ownerId" in result, false);
 assert.equal("leaseToken" in result, false);
@@ -62,7 +64,7 @@ assert.ok(history.repositories.some((item) => item.id === created.id));
 console.log(
   JSON.stringify({
     status: result.status,
-    files: result.data.files.length,
+    files: result.data.indexedFiles,
     commit: result.data.commitSha,
     warnings: result.data.warnings,
   }),

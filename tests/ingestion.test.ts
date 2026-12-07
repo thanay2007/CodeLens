@@ -12,6 +12,49 @@ import { namespaceFor } from "../src/lib/server/vectors.ts";
 const sha = "a".repeat(40),
   blobSha = "b".repeat(40);
 
+test("one unavailable file and a large asset do not discard the rest of the report", async () => {
+  const client = new GitHubClient(
+    new AbortController().signal,
+    async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/unavailable.ts"))
+        return new Response(null, { status: 404 });
+      assert.ok(path.endsWith("/index.ts"));
+      return new Response("export const greet = (name) => 'Hi ' + name;");
+    },
+  );
+  const files = ["index.ts", "unavailable.ts", "large.txt"].map((path) => ({
+    path,
+    kind: "file" as const,
+    size: path === "large.txt" ? 8000000 : 100,
+  }));
+  const snapshot = {
+    sha,
+    files,
+    repository: {
+      url: "https://github.com/acme/repo",
+      fullName: "acme/repo",
+      description: "",
+      language: null,
+      stars: 0,
+      branch: "main",
+      truncated: false,
+      fileCount: files.length,
+      paths: files.map((file) => file.path),
+      entries: files,
+    },
+  };
+  const result = await client.contents(snapshot, async () => {});
+  assert.deepEqual(
+    result.files.map((file) => file.path),
+    ["index.ts"],
+  );
+  assert.deepEqual(
+    snapshot.files.map((file) => (file as { preview?: string }).preview),
+    ["text", "deferred", "deferred"],
+  );
+});
+
 test("ingestion inspects the entire pinned tree and generates source-based assets without Groq", async () => {
   const calls: string[] = [];
   const manyFiles = Array.from({ length: 48 }, (_, index) => ({
