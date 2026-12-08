@@ -1,6 +1,6 @@
 "use client";
 
-import { SignInButton } from "@clerk/react";
+import { useClerk, useSession } from "@clerk/react";
 import {
   ArrowRight,
   Braces,
@@ -9,6 +9,7 @@ import {
   LockKeyhole,
   Network,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Github } from "@/components/ui/github-icon";
 import styles from "./landing.module.css";
@@ -31,6 +32,39 @@ const reviewViews = [
   },
 ];
 
+function LandingSignIn({ primary = false }: { primary?: boolean }) {
+  const clerk = useClerk();
+  const { isLoaded, isSignedIn } = useSession();
+  const router = useRouter();
+
+  return (
+    <Button
+      type="button"
+      variant={primary ? "default" : "outline"}
+      size={primary ? "lg" : "default"}
+      className={primary ? styles.cta : undefined}
+      disabled={!isLoaded}
+      onClick={() => {
+        if (!clerk.loaded) return;
+        // The browser may already have a session while the server-rendered
+        // landing page is still visible.
+        if (clerk.isSignedIn) {
+          router.refresh();
+        } else {
+          clerk.openSignIn({ fallbackRedirectUrl: "/" });
+        }
+      }}
+    >
+      {isSignedIn
+        ? "Open workspace"
+        : primary
+          ? "Sign in to CodeLens"
+          : "Sign in"}
+      {primary && <ArrowRight aria-hidden="true" />}
+    </Button>
+  );
+}
+
 export function Landing({
   signInAvailable = true,
 }: {
@@ -45,11 +79,7 @@ export function Landing({
           </span>
           CodeLens
         </a>
-        {signInAvailable && (
-          <SignInButton mode="modal" fallbackRedirectUrl="/">
-            <Button variant="outline">Sign in</Button>
-          </SignInButton>
-        )}
+        {signInAvailable && <LandingSignIn />}
       </header>
 
       <main className={styles.hero}>
@@ -67,11 +97,7 @@ export function Landing({
             code tour, and save the review to your workspace.
           </p>
           {signInAvailable ? (
-            <SignInButton mode="modal" fallbackRedirectUrl="/">
-              <Button size="lg" className={styles.cta}>
-                Sign in to CodeLens <ArrowRight aria-hidden="true" />
-              </Button>
-            </SignInButton>
+            <LandingSignIn primary />
           ) : (
             <p role="status" className={styles.unavailable}>
               Sign-in is currently unavailable.

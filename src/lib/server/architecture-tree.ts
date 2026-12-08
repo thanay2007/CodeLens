@@ -235,44 +235,83 @@ export function purposeFromReadme(files: SourceFile[]) {
   return (paragraph || intro)
     .replace(/<[^>]+>|[*_\x60]/g, "")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 360);
+    .trim();
 }
 
 export function runtimeEvidence(files: SourceFile[]) {
-  const patterns: { match: RegExp; text: string }[] = [
+  const patterns: { match: RegExp; stage: string; text: string }[] = [
     {
       match: /\bcreateRoot\s*\(|\bReactDOM\.render\s*\(/,
+      stage: "Start the application",
       text: "React mounts the user interface into the browser. This is the point where the page turns into an interactive application.",
     },
     {
       match: /\bFastAPI\s*\(/,
+      stage: "Start the application",
       text: "FastAPI creates the HTTP application. Requests enter here and are passed to route handlers. The startup code also shows what the server initializes before it accepts requests.",
     },
     {
       match: /\binclude_router\s*\(/,
+      stage: "Receive a request",
       text: "The server attaches routers to its application. Routers collect related operations, such as reading records or submitting updates, under a common part of the API.",
     },
     {
       match: /\b(?:AsyncIOScheduler|BackgroundScheduler)\s*\(/,
+      stage: "Trigger background work",
       text: "A scheduler runs application jobs on a timer. This lets work continue in the background between requests from the browser.",
     },
     {
       match: /\b(?:create_engine|create_async_engine)\s*\(/,
+      stage: "Connect to storage",
       text: "The database engine connects the application's Python code to its database. The connection settings and session setup explain how handlers and background jobs can load or save records.",
+    },
+    {
+      match: /\b(?:read_csv|read_parquet|load_dataset)\s*\(/,
+      stage: "Load input data",
+      text: "The pipeline reads tabular or dataset inputs into memory so later steps can work with records instead of raw files.",
+    },
+    {
+      match: /\b(?:train_test_split|random_split)\s*\(/,
+      stage: "Prepare evaluation data",
+      text: "The code splits data into separate subsets. Keeping some data out of fitting lets later checks measure how well the pipeline works on examples it did not train on.",
     },
     {
       match:
         /\b(?:AutoModel\w*|AutoTokenizer|SentenceTransformer)\.(?:from_pretrained)\s*\(/,
+      stage: "Load a model or tokenizer",
       text: "The application loads a pre-trained language model or tokenizer. This is where existing model weights or text preparation rules enter the code, before the application uses them for predictions or training.",
     },
     {
       match: /\baxios\.create\s*\(|\bnew\s+ApolloClient\s*\(/,
+      stage: "Connect to an external API",
       text: "This API client bundles the connection settings for requests to another part of the system. Other modules can reuse it instead of configuring the server address and request behavior separately.",
     },
+    {
+      match:
+        /\b(?:model|estimator|classifier|regressor|recommender)\s*\.\s*fit\s*\(/i,
+      stage: "Fit a model",
+      text: "The workflow fits a model from the available examples, producing learned state that can be used on new inputs.",
+    },
+    {
+      match:
+        /\b(?:model|estimator|classifier|regressor|recommender)\s*\.\s*(?:predict|predict_proba|recommend)\s*\(/i,
+      stage: "Produce predictions or recommendations",
+      text: "The fitted component takes prepared inputs and computes results for the caller, such as predictions or ranked recommendations.",
+    },
+    {
+      match:
+        /\b(?:ndcg_score|precision_at_k|recall_at_k|accuracy_score|mean_squared_error|f1_score)\s*\(/i,
+      stage: "Evaluate the results",
+      text: "The workflow calculates metrics to compare generated results to a reference or target. These metrics help compare configurations and baselines.",
+    },
+    {
+      match: /\.(?:to_csv|to_parquet)\s*\(|\bjoblib\.dump\s*\(/,
+      stage: "Save outputs",
+      text: "The code saves a table or fitted artifact to a file so the result can be inspected or reused by a later run.",
+    },
   ];
-  return patterns.flatMap(({ match, text }) => {
+  return patterns.flatMap(({ match, stage, text }) => {
     const file = files.find((file) => match.test(file.content));
-    return file ? [{ path: file.path, text }] : [];
+    return file ? [{ path: file.path, stage, text }] : [];
   });
 }

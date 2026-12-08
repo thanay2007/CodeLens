@@ -159,6 +159,13 @@ export function detectStack(files: SourceFile[]) {
         "flask",
         "sqlalchemy",
         "pydantic",
+        "torch",
+        "pandas",
+        "numpy",
+        "scikit-learn",
+        "pymoo",
+        "sentence-transformers",
+        "matplotlib",
       ])
         if (new RegExp(`\\b${name}\\b`, "i").test(file.content))
           stack.add(name);

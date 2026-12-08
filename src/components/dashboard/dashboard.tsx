@@ -42,6 +42,7 @@ import { Modal } from "@/components/ui/modal";
 import { Spotlight } from "@/components/ui/spotlight";
 import { Github } from "@/components/ui/github-icon";
 import { cn, downloadText } from "@/lib/utils";
+import { minimumGuideWords } from "@/lib/types";
 import type {
   RepositoryData,
   RepositoryEntry,
@@ -191,6 +192,8 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
   const [historyError, setHistoryError] = useState("");
   const [historyRevision, setHistoryRevision] = useState(0);
   const [reportError, setReportError] = useState("");
+  const [pdfError, setPdfError] = useState("");
+  const [pdfDownloading, setPdfDownloading] = useState(false);
   const [revision, setRevision] = useState(0);
   const submission = useRef<{ url: string; requestId: string } | null>(null);
   const reports = useRef(new Map<string, Detail>());
@@ -285,6 +288,7 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
     setView(null);
     setError("");
     setReportError("");
+    setPdfError("");
     setSection(nextSection);
     setTourPath(path);
   }
@@ -389,6 +393,9 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
     (total, lines) => total + lines,
     0,
   );
+  const languages = Object.entries(data?.languages ?? {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([language]) => language);
   const busy = Boolean(
     active && ["queued", "processing"].includes(active.status),
   );
@@ -398,6 +405,21 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
     (config.gemini || config.groq) &&
     active?.status !== "cancelled",
   );
+
+  async function downloadPdf() {
+    if (!readme || pdfDownloading) return;
+    setPdfDownloading(true);
+    setPdfError("");
+    try {
+      const { downloadDocumentationPdf } =
+        await import("@/lib/documentation-pdf");
+      await downloadDocumentationPdf(name, readme, data?.commitSha);
+    } catch {
+      setPdfError("The PDF could not be downloaded. Please try again.");
+    } finally {
+      setPdfDownloading(false);
+    }
+  }
 
   function openSource(path: string) {
     setTourPath(path);
@@ -729,16 +751,23 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={!readme}
-                      onClick={() =>
-                        readme && downloadText("DOCUMENTATION.md", readme)
-                      }
+                      disabled={!readme || pdfDownloading}
+                      onClick={() => void downloadPdf()}
                     >
-                      <ArrowDownToLine className="!size-3.5" />
-                      Export documentation
+                      {pdfDownloading ? (
+                        <LoaderCircle className="!size-3.5 animate-spin" />
+                      ) : (
+                        <ArrowDownToLine className="!size-3.5" />
+                      )}
+                      {pdfDownloading ? "Preparing PDF…" : "Download PDF"}
                     </Button>
                   </div>
                 </div>
+                {pdfError && (
+                  <p role="alert" className="mb-4 text-sm text-rose-200">
+                    {pdfError}
+                  </p>
+                )}
                 {reportError && (
                   <div className="mb-4 flex flex-wrap items-center gap-3">
                     <p role="alert" className="text-sm text-rose-200">
@@ -889,13 +918,9 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
                                 {
                                   icon: Layers3,
                                   label: "Languages",
-                                  value: String(
-                                    Object.keys(data.languages).length,
-                                  ),
+                                  value: String(languages.length),
                                   note:
-                                    Object.entries(data.languages).sort(
-                                      (a, b) => b[1] - a[1],
-                                    )[0]?.[0] || "No text detected",
+                                    languages.join(", ") || "No text detected",
                                   color: "pink",
                                 },
                               ].map(
@@ -1095,12 +1120,42 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
                             icon={FileText}
                             action={
                               <span className="text-[10px] text-zinc-500">
-                                {assets?.generatedBy ?? "Source analysis"}
+                                {assets?.documentationWords === undefined
+                                  ? (assets?.generatedBy ?? "Source analysis")
+                                  : `${assets.documentationWords.toLocaleString()} words`}
                               </span>
                             }
                           >
                             {readme ? (
                               <article className="mx-auto max-w-[850px] p-6 sm:p-10">
+                                {active?.status === "processing" &&
+                                  active.progress >= 52 &&
+                                  active.progress < 75 &&
+                                  (config.gemini || config.groq) && (
+                                    <p
+                                      role="status"
+                                      className="mb-5 rounded-lg border border-violet-400/20 bg-violet-500/10 px-4 py-3 text-sm text-violet-100"
+                                    >
+                                      Writing the detailed guide. The
+                                      source-based preview is available below.
+                                    </p>
+                                  )}
+                                {active?.status === "ready" &&
+                                  assets?.documentationWords !== undefined &&
+                                  assets.documentationWords <
+                                    minimumGuideWords && (
+                                    <p
+                                      role="status"
+                                      className="mb-5 rounded-lg border border-white/10 px-4 py-3 text-sm text-zinc-300"
+                                    >
+                                      Guide preview. This analysis produced{" "}
+                                      {assets.documentationWords.toLocaleString()}{" "}
+                                      of the requested{" "}
+                                      {minimumGuideWords.toLocaleString()}{" "}
+                                      words. Reanalyze to try generating a
+                                      fuller guide.
+                                    </p>
+                                  )}
                                 <Markdown>{readme}</Markdown>
                               </article>
                             ) : (
@@ -1218,11 +1273,11 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
                     },
                   ]
                 : []),
-              ...(readme
+              ...(readme && !pdfDownloading
                 ? [
                     {
-                      title: "Export documentation",
-                      run: () => downloadText("DOCUMENTATION.md", readme),
+                      title: "Download documentation PDF",
+                      run: () => void downloadPdf(),
                     },
                   ]
                 : []),

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 
 test("analyzes a public repository, reopens its saved report and previews a file", async ({
   page,
@@ -8,7 +9,7 @@ test("analyzes a public repository, reopens its saved report and previews a file
     !url,
     "Set CODELENS_LIVE_REPOSITORY to run against the configured services.",
   );
-  test.setTimeout(360_000);
+  test.setTimeout(540_000);
   page.setDefaultTimeout(15_000);
   const name = new URL(url!).pathname.slice(1);
   const errors: string[] = [];
@@ -54,6 +55,7 @@ test("analyzes a public repository, reopens its saved report and previews a file
         repo: name,
         entries: result.data.repository.fileCount,
         inspected: result.data.indexedFiles,
+        documentationWords: result.data.assets.documentationWords,
         provider: result.data.assets.generatedBy,
         semanticIndex: result.data.namespace,
         warnings: result.data.warnings,
@@ -75,6 +77,17 @@ test("analyzes a public repository, reopens its saved report and previews a file
     await expect(
       page.locator("article").getByRole("heading").first(),
     ).toBeVisible();
+    await expect(
+      page
+        .locator("article")
+        .getByRole("heading", { name: "1. Project overview", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        `${result.data.assets.documentationWords.toLocaleString()} words`,
+        { exact: true },
+      ),
+    ).toBeVisible();
     await page.getByRole("button", { name: /Code tour \d+/ }).click();
     await expect(
       page.getByRole("navigation", { name: "Repository file tree" }),
@@ -95,7 +108,7 @@ test("analyzes a public repository, reopens its saved report and previews a file
           const current = await page.request.get(`/api/repositories/${id}`);
           return (await current.json()).status;
         },
-        { timeout: 90_000, intervals: [1500, 2500] },
+        { timeout: 245_000, intervals: [2500, 5000] },
       )
       .toBe("ready");
     await expect(
@@ -271,7 +284,7 @@ test("sidebar shows three recent reports and searches across saved repositories"
 
 test("repository views expand nested architecture, highlight source, and remove deleted history", async ({
   page,
-}) => {
+}, testInfo) => {
   const sha = "a".repeat(40);
   const url = "https://github.com/acme/service";
   const repo = {
@@ -322,15 +335,35 @@ test("repository views expand nested architecture, highlight source, and remove 
             commitSha: sha,
             files: [],
             coreFiles: [],
-            languages: { typescript: 1 },
+            languages: {
+              python: 40,
+              json: 100,
+              markdown: 10,
+              yaml: 4,
+              bash: 2,
+            },
             indexedFiles: 1,
             techStack: [],
             findings: [],
             healthScore: 100,
             warnings: [],
             assets: {
-              readme:
-                "# Service internals\n\nThis service exposes an HTTP endpoint.",
+              readme: [
+                "# Service internals",
+                "## What this project does",
+                "This service validates incoming records and returns a response through an HTTP endpoint.",
+                "## How it works",
+                "1. A client sends a request.\n2. The handler validates the input.\n3. The service returns the result.",
+                "## APIs and integrations",
+                "| Endpoint | Purpose |\n| --- | --- |\n| `POST /records` | Validate an incoming record. |",
+                "Read the [source](https://github.com/acme/service/blob/main/src/api/main.py) for the request schema.",
+                "```sh\ncurl -X POST https://service.example/records\n```",
+                ...Array.from(
+                  { length: 18 },
+                  (_, index) =>
+                    `### Validation scenario ${index + 1}\n\nThe client supplies a value in the request body. The handler checks that it is valid before returning the result to the caller. The same response format lets clients handle successful and unsuccessful requests consistently.`,
+                ),
+              ].join("\n\n"),
               architecture: "flowchart LR\n  a[HTTP] --> b[Handler]",
               architectureTree: [
                 {
@@ -398,6 +431,13 @@ test("repository views expand nested architecture, highlight source, and remove 
   await sidebar
     .getByRole("button", { name: "acme/service", exact: true })
     .click();
+  const languages = page.locator(".stat-card").filter({
+    has: page.getByText("Languages", { exact: true }),
+  });
+  await expect(languages.getByText("5", { exact: true })).toBeVisible();
+  await expect(
+    languages.getByText("json, python, markdown, yaml, bash", { exact: true }),
+  ).toBeVisible();
   await workspace.getByRole("button", { name: "Search" }).click();
   const search = page.getByRole("textbox", { name: "Search workspace" });
   await search.fill("main.py");
@@ -426,6 +466,15 @@ test("repository views expand nested architecture, highlight source, and remove 
   await expect(
     page.getByText("Validates the input and returns a response."),
   ).toBeVisible();
+  const diagramBox = await branches.boundingBox();
+  const detailsBox = await page
+    .getByRole("complementary", { name: "Architecture details" })
+    .boundingBox();
+  expect(diagramBox).not.toBeNull();
+  expect(detailsBox).not.toBeNull();
+  expect(detailsBox!.x).toBeGreaterThanOrEqual(
+    diagramBox!.x + diagramBox!.width - 1,
+  );
   await page.getByRole("button", { name: "src/api/main.py" }).click();
   await expect(
     page.getByRole("button", { name: "Copy file code" }),
@@ -440,6 +489,14 @@ test("repository views expand nested architecture, highlight source, and remove 
   await expect(
     page.getByRole("heading", { name: "Service internals" }),
   ).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download PDF" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("acme-service-guide.pdf");
+  const pdfPath = testInfo.outputPath(download.suggestedFilename());
+  await download.saveAs(pdfPath);
+  expect((await readFile(pdfPath)).subarray(0, 5).toString()).toBe("%PDF-");
   await expect(page.getByRole("button", { name: "Deploy guide" })).toHaveCount(
     0,
   );

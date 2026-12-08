@@ -12,6 +12,7 @@ export async function withModel<T>(
     signal: AbortSignal,
     provider: "gemini" | "groq",
   ) => Promise<T>,
+  attemptTimeout = 60_000,
 ) {
   const providers = [
     {
@@ -50,7 +51,7 @@ export async function withModel<T>(
       return await run(
         client,
         model,
-        AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+        AbortSignal.any([signal, AbortSignal.timeout(attemptTimeout)]),
         name,
       );
     } catch (error) {

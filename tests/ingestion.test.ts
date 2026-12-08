@@ -119,6 +119,9 @@ test("ingestion inspects the entire pinned tree and generates source-based asset
           ? 'import { value } from "../shared/file-0";\n'
           : "") +
           'const router = {}; router.get("/hello", handler);\n' +
+          (url.endsWith("src/main.ts")
+            ? 'fetch("https://catalog.example/items"); model.predict(input);\n'
+            : "") +
           "// source evidence\n".repeat(2000),
       );
     }
@@ -157,6 +160,18 @@ test("ingestion inspects the entire pinned tree and generates source-based asset
     assert.equal(result.data?.repository.entries?.length, 53);
     assert.ok(result.data!.chunks.length > 300);
     assert.match(result.data!.assets!.readme, /GET \/hello/);
+    assert.match(result.data!.assets!.readme, /## 1\. Project overview/);
+    assert.match(result.data!.assets!.readme, /## \d+\. Key features/);
+    assert.match(
+      result.data!.assets!.readme,
+      /## \d+\. How the pipeline works/,
+    );
+    assert.match(
+      result.data!.assets!.readme,
+      /Produce predictions or recommendations/,
+    );
+    assert.match(result.data!.assets!.readme, /catalog\.example/);
+    assert.doesNotMatch(result.data!.assets!.readme, /## Repository structure/);
     assert.match(result.data!.assets!.architecture, /^flowchart LR/);
     assert.match(result.data!.assets!.architecture, /-->\|imports\|/);
     assert.match(

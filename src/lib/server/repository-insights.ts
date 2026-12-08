@@ -1,7 +1,14 @@
 import "server-only";
 import { posix } from "node:path";
+import type { RootContent } from "mdast";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import type { AnalysisAssets, RepositoryData, SourceFile } from "../types";
-import { graphToMermaid } from "./generation";
+import {
+  formatRepositoryGuide,
+  graphToMermaid,
+  guideWordCount,
+} from "./generation";
 import {
   purposeFromReadme,
   runtimeEvidence,
@@ -40,7 +47,7 @@ function describeModules(data: RepositoryData) {
 }
 
 function signatures(data: RepositoryData, files: SourceFile[]) {
-  const routes: string[] = [];
+  const routes = new Map<string, string>();
   const models = new Set<string>();
   const mlModels = new Set<string>();
   const configuration = new Set<string>();
@@ -50,12 +57,11 @@ function signatures(data: RepositoryData, files: SourceFile[]) {
     for (const match of code.matchAll(
       /(?:\b(?:app|router|server)\.|@\w+\.)(get|post|put|patch|delete|options|head)\(\s*["'](\/[^"'\r\n]*)["']/gi,
     )) {
-      routes.push(
-        `- ${markdown(match[1].toUpperCase() + " " + match[2])} in ${sourceLink(data, file.path)}`,
-      );
+      const operation = `${match[1].toUpperCase()} ${match[2]}`;
+      if (!routes.has(operation)) routes.set(operation, file.path);
     }
     const nextRoute = file.path.match(
-      /(?:^|\/)app\/(api\/.+)\/route\.[cm]?[jt]s$/,
+      /(?:^|\/)app\/(api(?:\/.+)?)\/route\.[cm]?[jt]s$/,
     );
     if (nextRoute) {
       const route = nextRoute[1]
@@ -65,9 +71,8 @@ function signatures(data: RepositoryData, files: SourceFile[]) {
       for (const match of code.matchAll(
         /\bexport\s+(?:async\s+)?(?:function|const)\s+(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\b/g,
       ))
-        routes.push(
-          `- ${match[1]} ${markdown("/" + route)} in ${sourceLink(data, file.path)}`,
-        );
+        if (!routes.has(`${match[1]} /${route}`))
+          routes.set(`${match[1]} /${route}`, file.path);
     }
     for (const match of code.matchAll(
       /^\s*model\s+(\w+)\s*\{|\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?([\w.]+)\b|\bclass\s+(\w+)\([^\n)]*\b(?:BaseModel|Model|Base|DeclarativeBase)\b[^\n)]*\)/gim,
@@ -86,7 +91,7 @@ function signatures(data: RepositoryData, files: SourceFile[]) {
     ))
       configuration.add(match[1] || match[2]);
     for (const match of code.matchAll(
-      /\bhttps?:\/\/([a-z\d](?:[a-z\d.-]*[a-z\d])\.[a-z]{2,})(?=[:/?#"'\s]|$)/gi,
+      /\b(?:fetch|axios(?:\.(?:get|post|put|patch|delete|request))?|(?:requests|httpx)\.(?:get|post|put|patch|delete|request))\(\s*["'\x60]https?:\/\/([a-z\d](?:[a-z\d.-]*[a-z\d])\.[a-z]{2,})(?=[:/?#"'\x60\s]|$)/gi,
     )) {
       if (!services.has(match[1])) services.set(match[1], file.path);
     }
@@ -140,12 +145,66 @@ export function describeRepository(data: RepositoryData): AnalysisAssets {
   const imports = folderImports(source);
   const architectureTree = sourceArchitecture(data);
   const walkthrough = runtimeEvidence(source);
+  const readme = data.files.find((file) =>
+    /^readme\.(?:md|markdown)$/i.test(file.path),
+  );
+  const readmeNodes = readme
+    ? unified().use(remarkParse).parse(readme.content).children
+    : [];
   const purpose =
     data.repository.description &&
     data.repository.description !== "No description provided."
       ? data.repository.description
       : purposeFromReadme(data.files);
-  const components = architectureTree.filter((node) => node.children.length);
+  const documentedPurpose = readmeEvidence(
+    readme,
+    readmeNodes,
+    /^(?:about(?: the project)?|overview|project overview|purpose|motivation|problem statement)$/i,
+  );
+  const features = readmeEvidence(
+    readme,
+    readmeNodes,
+    /^(?:key |main |core )?(?:features|capabilities|highlights)$/i,
+  );
+  const documentedPipeline = readmeEvidence(
+    readme,
+    readmeNodes,
+    /^(?:how (?:it|this) works|(?:data |processing |training |inference )?pipeline|workflow|architecture(?: overview)?|approach|methodology|evaluation|experiments)$/i,
+  );
+  const documentedApis = readmeEvidence(
+    readme,
+    readmeNodes,
+    /^(?:apis?(?: and integrations| reference| usage| endpoints)?|integrations|public interface|command.line interface|cli)$/i,
+  );
+  const documentedDatasets = readmeEvidence(
+    readme,
+    readmeNodes,
+    /^(?:(?:supported|available|benchmark|input) )?data(?:sets?| sources)?(?: and inputs)?$/i,
+  );
+  const documentedUsage = readmeEvidence(
+    readme,
+    readmeNodes,
+    /^(?:getting started|installation|setup|prerequisites|usage|basic usage|how to use|quick ?start|examples?)$/i,
+    true,
+  );
+  const seeReadme = readme ? `Source: ${sourceLink(data, readme.path)}.` : "";
+  const observedFeatures = [
+    ...(routes.size
+      ? [
+          `Exposes ${routes.size} HTTP ${routes.size === 1 ? "operation" : "operations"} for callers. See APIs and integrations for the detected methods and paths.`,
+        ]
+      : []),
+    ...(services.size
+      ? [
+          `Calls ${[...services.keys()].map(markdown).join(", ")} as part of its application code.`,
+        ]
+      : []),
+    ...(mlModels.size
+      ? [
+          "Uses existing model or tokenizer identifiers in the source. The pipeline describes where they enter the workflow.",
+        ]
+      : []),
+  ];
   const tests = data.files.filter(({ path }) =>
     /(?:^|\/)(?:tests?|__tests__|specs?)(?:\/|_)|\.(?:test|spec)\./i.test(path),
   );
@@ -216,58 +275,128 @@ export function describeRepository(data: RepositoryData): AnalysisAssets {
   });
   const sections = [
     `# ${markdown(data.repository.fullName)}`,
-    `## What this project does\n\n${purpose ? markdown(purpose) : "The inspected source exposes the components described below. The project has no clear purpose statement in its metadata or root README."}\n\nCodeLens inspected ${data.indexedFiles} text files across ${data.repository.fileCount} committed entries on ${markdown(data.repository.branch)} at commit \`${data.commitSha.slice(0, 12)}\`.`,
-    ...readmeWalkthrough(data),
-    ...(components.length
+    `## Project overview\n\n${[
+      purpose
+        ? markdown(purpose)
+        : "The repository metadata and root README do not provide a clear purpose statement. The sections below describe the behavior found in the source.",
+      ...documentedPurpose.filter((paragraph) => paragraph !== purpose),
+      ...(documentedPurpose.length ? [seeReadme] : []),
+    ].join("\n\n")}`,
+    ...(features.length || observedFeatures.length
       ? [
-          `## How the code is organized\n\n${components
-            .map((node) =>
-              [
-                `### ${markdown(node.title)}`,
-                markdown(node.description),
-                ...node.children.map(
-                  (child) =>
-                    `- **${markdown(child.title)}**. ${markdown(child.description)}${child.paths.length ? " See " + child.paths.map((path) => sourceLink(data, path)).join(", ") + "." : ""}`,
-                ),
-              ].join("\n\n"),
-            )
-            .join("\n\n")}`,
+          `## Key features\n\n${[...features, ...(features.length ? [seeReadme] : []), ...observedFeatures.map((feature) => `- ${feature}`)].join("\n\n")}`,
         ]
       : []),
-    ...(walkthrough.length
+    ...(documentedDatasets.length
       ? [
-          `## How the application runs\n\n${walkthrough.map(({ path, text }) => `${text} See ${sourceLink(data, path)}.`).join("\n\n")}`,
+          `## Datasets and inputs\n\n${[...documentedDatasets, seeReadme].join("\n\n")}`,
         ]
       : []),
-    `## Architecture and entry points\n\n${entries.length ? "Likely starting points for tracing execution: " + filesAt(entries) + "." : "Common executable entry points were not identified from the source paths."}\n\n${groups
-      .filter((group) => group.id !== "entry" && group.files.length)
-      .map((group) => {
-        const explanations: Record<string, string> = {
-          routes:
-            "This is where incoming requests are matched to application operations. Start with the route definition to see which method and path to use, then follow the handler to see how it reads or changes data.",
-          data: "These definitions describe the information the application works with, including the structure of records, validation rules, or how the database is accessed.",
-          config:
-            "These files declare the packages and tools needed to run the project. A manifest is the place to check what a component depends on and which tasks it exposes.",
-        };
-        return `### ${group.label}\n\n${explanations[group.id]} Start with ${filesAt(group.files.slice(0, 4))}.`;
-      })
-      .join(
-        "\n",
-      )}${imports.length ? "\n\n### Imports across top-level folders\n\n" + imports.map(({ from, to, example }) => `- **${markdown(from)}/** imports from **${markdown(to)}/**. See ${sourceLink(data, example)}.`).join("\n") : ""}`,
-    `## Repository structure\n\n${modules.map(([name, group]) => `- **${markdown(name)}** has ${group.paths.length} entries, including ${group.text} inspected text files.`).join("\n") || "The commit has no tracked files."}`,
-    `## Frameworks and dependencies\n\n${data.techStack.length ? data.techStack.map(markdown).join(", ") + "." : "No known framework matches were found in the dependency manifests."}${manifests.length ? "\n\nDependency declarations: " + filesAt(manifests) + "." : ""}`,
-    `## APIs and integrations\n\n${routes.join("\n") || "No HTTP handlers matched the route patterns used for this report."}${services.size ? "\n\nHostnames referenced by application source:\n\n" + [...services].map(([host, path]) => `- ${markdown(host)} in ${sourceLink(data, path)}`).join("\n") : ""}`,
-    `## Models and storage\n\n${[...models].join("\n") || "No model or table declarations matched the schema patterns used for this report."}${mlModels.size ? "\n\n### Model identifiers referenced by source\n\n" + [...mlModels].join("\n") : ""}`,
-    `## Local tasks and configuration\n\n${scripts.join("\n") || "No npm tasks were detected in the inspected manifests."}${
-      configuration.size
-        ? "\n\nEnvironment variables referenced by source: " +
-          [...configuration]
-            .sort()
-            .map((name) => `\`${name}\``)
-            .join(", ") +
-          "."
-        : ""
+    `## How the pipeline works\n\n${
+      [
+        ...documentedPipeline,
+        ...(documentedPipeline.length ? [seeReadme] : []),
+        ...(entries.length
+          ? [
+              `**Where execution starts.** Start with ${filesAt(entries.slice(0, 4))} to see what initializes when the project runs.`,
+            ]
+          : []),
+        ...(walkthrough.length
+          ? [
+              "The inspected source shows these stages. Their exact order depends on the entry point or command.",
+              ...walkthrough.map(
+                ({ path, stage, text }) =>
+                  `### ${stage}\n\n${text} See ${sourceLink(data, path)}.`,
+              ),
+            ]
+          : []),
+        ...(imports.length
+          ? [
+              "### Imports across top-level folders",
+              imports
+                .map(
+                  ({ from, to, example }) =>
+                    `- **${markdown(from)}/** uses code from **${markdown(to)}/**. See ${sourceLink(data, example)}.`,
+                )
+                .join("\n"),
+            ]
+          : []),
+      ].join("\n\n") ||
+      "The inspected source does not establish the order of operations. The usage examples or API entry points are the best place to start."
     }`,
+    ...(routes.size || services.size || documentedApis.length
+      ? [
+          `## APIs and integrations\n\n${[
+            ...documentedApis,
+            ...(documentedApis.length ? [seeReadme] : []),
+            ...(routes.size
+              ? [
+                  "### HTTP endpoints exposed by this project",
+                  [...routes]
+                    .map(
+                      ([operation, path]) =>
+                        `- \`${operation}\` is registered in ${sourceLink(data, path)}.`,
+                    )
+                    .join("\n"),
+                ]
+              : []),
+            ...(services.size
+              ? [
+                  "### External services called by the code",
+                  [...services]
+                    .map(
+                      ([host, path]) =>
+                        `- **${markdown(host)}** receives an outbound request from ${sourceLink(data, path)}.`,
+                    )
+                    .join("\n"),
+                ]
+              : []),
+          ].join("\n\n")}`,
+        ]
+      : []),
+    ...(documentedUsage.length || scripts.length || configuration.size
+      ? [
+          `## Running the project and reading its results\n\n${[
+            ...documentedUsage,
+            ...(documentedUsage.length ? [seeReadme] : []),
+            ...(scripts.length ? ["### Local tasks", scripts.join("\n")] : []),
+            ...(configuration.size
+              ? [
+                  "### Configuration",
+                  `The inspected source reads these environment variables: ${[
+                    ...configuration,
+                  ]
+                    .sort()
+                    .map((name) => `\`${name}\``)
+                    .join(
+                      ", ",
+                    )}. The source snapshot does not include their values.`,
+                ]
+              : []),
+          ].join("\n\n")}`,
+        ]
+      : []),
+    ...(models.size || mlModels.size
+      ? [
+          `## Models and storage\n\n${[...models].join("\n")}${models.size && mlModels.size ? "\n\n" : ""}${mlModels.size ? "### Model identifiers referenced by source\n\n" + [...mlModels].join("\n") : ""}`,
+        ]
+      : []),
+    ...(data.techStack.length || Object.keys(data.languages).length
+      ? [
+          `## Languages and tech stack\n\n${[
+            ...(Object.keys(data.languages).length
+              ? [
+                  `The source snapshot contains ${Object.keys(data.languages).map(markdown).join(", ")}.`,
+                ]
+              : []),
+            ...(data.techStack.length
+              ? [
+                  `The dependency manifests identify ${data.techStack.map(markdown).join(", ")}.`,
+                ]
+              : []),
+          ].join("\n\n")}`,
+        ]
+      : []),
     ...(tests.length
       ? [
           `## Tests and verification\n\nThe following files contain automated checks. Read the test names and fixture setup to see which behavior the project expects and what each test treats as a failure.\n\n${tests.map((file) => `- ${sourceLink(data, file.path)}`).join("\n")}`,
@@ -279,8 +408,18 @@ export function describeRepository(data: RepositoryData): AnalysisAssets {
         ]
       : []),
   ];
+  const readmeText = formatRepositoryGuide(
+    sections[0],
+    new Map(
+      sections.slice(1).map((section) => {
+        const divider = section.indexOf("\n\n");
+        return [section.slice(3, divider), section.slice(divider + 2)];
+      }),
+    ),
+  );
   return {
-    readme: sections.join("\n\n"),
+    readme: readmeText,
+    documentationWords: guideWordCount(readmeText),
     architecture: graphToMermaid(graph),
     architectureTree,
     flows: imports.map(({ from, to, example }) => ({
@@ -300,30 +439,44 @@ export function describeRepository(data: RepositoryData): AnalysisAssets {
   };
 }
 
-function readmeWalkthrough(data: RepositoryData) {
-  const readme = data.files.find((file) => /^readme\.md$/i.test(file.path));
+function readmeEvidence(
+  readme: SourceFile | undefined,
+  nodes: RootContent[],
+  heading: RegExp,
+  includeExamples = false,
+) {
   if (!readme) return [];
-  // Keep examples with the surrounding explanation and stop at a complete block.
-  const sections = readme.content.split(/^#{1,4}\s+/m).slice(1);
-  const usage = sections.find((section) =>
-    /^(?:usage|basic usage|how (?:it works|to use)|quick ?start|example)s?\s*\r?\n/i.test(
-      section,
-    ),
-  );
-  if (!usage) return [];
-  const body = usage.slice(usage.indexOf("\n") + 1).trim();
-  const blocks: string[] = [];
-  let fence = "";
-  for (const line of body.split("\n")) {
-    const marker = line.trimStart().match(/^(\x60{3,}|~{3,})/)?.[1];
-    if (blocks.length >= 28 && !fence) break;
-    if (blocks.length >= 48) break;
-    blocks.push(line);
-    if (marker && (!fence || marker === fence)) fence = fence ? "" : marker;
+  const result: string[] = [];
+  let sectionDepth = 0;
+  let sectionTitle: string | undefined;
+  for (const node of nodes) {
+    if (!node.position) continue;
+    const content = readme.content
+      .slice(node.position.start.offset, node.position.end.offset)
+      .trim();
+    if (node.type === "heading") {
+      const title = node.children
+        .map((child) => ("value" in child ? child.value : ""))
+        .join("")
+        .trim();
+      if (sectionDepth && node.depth <= sectionDepth) sectionDepth = 0;
+      if (!sectionDepth && !heading.test(title)) continue;
+      sectionDepth ||= node.depth;
+      sectionTitle = title;
+    } else if (
+      sectionDepth &&
+      (node.type === "paragraph" ||
+        node.type === "list" ||
+        (includeExamples && node.type === "code"))
+    ) {
+      const text = content
+        .replace(/!\[[^\]]*\](?:\([^)]+\)|\[[^\]]*\])/g, "")
+        .trim();
+      if (!text) continue;
+      if (sectionTitle) result.push(`### ${markdown(sectionTitle)}`);
+      sectionTitle = undefined;
+      result.push(text);
+    }
   }
-  if (!blocks.length || blocks.join("\n").length > 4200) return [];
-  if (fence) blocks.push(fence);
-  return [
-    `## Using the project\n\nThe project illustrates its usage in ${sourceLink(data, readme.path)}.\n\n${blocks.join("\n")}`,
-  ];
+  return result;
 }
