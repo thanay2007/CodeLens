@@ -1,3 +1,29 @@
+.explorer {
+  container-type: inline-size;
+}
+
+.details {
+  min-width: 0;
+  border-top: 1px solid rgb(255 255 255 / 8%);
+  overflow-wrap: anywhere;
+}
+
+@container (min-width: 43rem) {
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(15rem, 28%);
+    align-items: start;
+  }
+
+  .details {
+    max-height: calc(65vh + 3rem);
+    align-self: stretch;
+    overflow-y: auto;
+    border-top: 0;
+    border-left: 1px solid rgb(255 255 255 / 8%);
+  }
+}
+
 .branches {
   display: flex;
   flex-direction: column;

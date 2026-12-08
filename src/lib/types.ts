@@ -1,3 +1,6 @@
+export const minimumGuideWords = 1_000;
+export const maximumGuideWords = 1_500;
+
 export type RepositoryPreview = {
   fullName: string;
   description: string;
@@ -58,6 +61,7 @@ export type ArchitectureFlow = {
 };
 export type AnalysisAssets = {
   readme: string;
+  documentationWords?: number;
   architecture: string;
   architectureTree?: ArchitectureNode[];
   flows?: ArchitectureFlow[];
