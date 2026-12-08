@@ -1213,7 +1213,7 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
             onOpenChange={setChat}
             repositoryId={selected}
             repositoryName={name}
-            privateHistory={config.database === "supabase"}
+            privateHistory={config.database === "private-postgresql"}
             ready={chatReady}
           />
         )}

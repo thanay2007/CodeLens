@@ -1,7 +1,7 @@
 -- Run as the project database owner. Set a password for the app role separately.
-create role codelens_app login nosuperuser nocreatedb nocreaterole noinherit nobypassrls;
+create role codelens_app login noinherit;
 create schema codelens_private;
-revoke all on schema codelens_private from public, anon, authenticated, service_role;
+revoke all on schema codelens_private from public;
 grant usage on schema codelens_private to codelens_app;
 
 create table codelens_private.repositories (
@@ -52,5 +52,5 @@ create policy own_locks on codelens_private.chat_locks for all to codelens_app
   using (split_part(bucket, ':', 1) = nullif(current_setting('codelens.owner_id', true), ''))
   with check (split_part(bucket, ':', 1) = nullif(current_setting('codelens.owner_id', true), ''));
 
-revoke all on all tables in schema codelens_private from public, anon, authenticated, service_role;
+revoke all on all tables in schema codelens_private from public;
 grant select, insert, update, delete on all tables in schema codelens_private to codelens_app;

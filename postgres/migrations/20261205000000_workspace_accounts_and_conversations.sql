@@ -35,6 +35,6 @@ create policy own_conversations on codelens_private.conversations for all to cod
     ));
 
 revoke all on codelens_private.accounts, codelens_private.conversations
-  from public, anon, authenticated, service_role;
+  from public;
 grant select, insert, update on codelens_private.accounts to codelens_app;
 grant select, insert, update, delete on codelens_private.conversations to codelens_app;

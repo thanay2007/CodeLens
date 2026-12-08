@@ -25,23 +25,22 @@ expandable architecture, source highlighting, and repository history. CI saves b
 
 Copy `.env.example` to `.env.local`. Never put service secrets in browser variables or commit them.
 
-| Variable                            | Purpose                                                                                  |
-| ----------------------------------- | ---------------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk public browser configuration; available at build time                              |
-| `CLERK_SECRET_KEY`                  | Server authentication; required for production workspace access                          |
-| `GITHUB_TOKEN`                      | Optional server-side token to increase GitHub public API limits                          |
-| `GEMINI_API_KEY`                    | Primary provider for the repository guide, architecture, and assistant                   |
-| `GEMINI_MODEL`                      | Defaults to `gemini-3.1-flash-lite`                                                      |
-| `GROQ_API_KEY`                      | Fallback for documentation, architecture, and streamed chat                              |
-| `GROQ_MODEL`                        | Defaults to `openai/gpt-oss-120b`. Confirm availability in your Groq account.            |
-| `PINECONE_API_KEY`                  | Pinecone vector storage and hosted embedding inference                                   |
-| `PINECONE_INDEX`                    | Existing dense vector index name                                                         |
-| `PINECONE_EMBEDDING_MODEL`          | Defaults to `multilingual-e5-large`; use a 1024-dimensional cosine index for this model  |
-| `SUPABASE_DATABASE_URL`             | Private per-user history using the restricted Supabase database role                     |
-| `SUPABASE_DATABASE_CA`              | PEM certificate for verifying the Supabase database connection                           |
-| `CODELENS_HISTORY_KEY`              | Server-only 32-byte hex key for Supabase history encryption and pseudonymous account IDs |
-| `DATABASE_URL`                      | PostgreSQL persistence for hosted/serverless deployments                                 |
-| `CODELENS_DATA_DIR`                 | Optional persistent SQLite directory; defaults to `.data` during development             |
+| Variable                            | Purpose                                                                                 |
+| ----------------------------------- | --------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk public browser configuration; available at build time                             |
+| `CLERK_SECRET_KEY`                  | Server authentication; required for production workspace access                         |
+| `GITHUB_TOKEN`                      | Optional server-side token to increase GitHub public API limits                         |
+| `GEMINI_API_KEY`                    | Primary provider for the repository guide, architecture, and assistant                  |
+| `GEMINI_MODEL`                      | Defaults to `gemini-3.1-flash-lite`                                                     |
+| `GROQ_API_KEY`                      | Fallback for documentation, architecture, and streamed chat                             |
+| `GROQ_MODEL`                        | Defaults to `openai/gpt-oss-120b`. Confirm availability in your Groq account.           |
+| `PINECONE_API_KEY`                  | Pinecone vector storage and hosted embedding inference                                  |
+| `PINECONE_INDEX`                    | Existing dense vector index name                                                        |
+| `PINECONE_EMBEDDING_MODEL`          | Defaults to `multilingual-e5-large`; use a 1024-dimensional cosine index for this model |
+| `CODELENS_DATABASE_URL`             | Pooled PostgreSQL URL for private per-user history using the restricted app role        |
+| `CODELENS_HISTORY_KEY`              | Server-only 32-byte hex key for history encryption and pseudonymous account IDs         |
+| `DATABASE_URL`                      | Legacy PostgreSQL snapshot storage                                                      |
+| `CODELENS_DATA_DIR`                 | Optional persistent SQLite directory; defaults to `.data` during development            |
 
 **Groq does not supply the embedding model.** This implementation uses Pinecone's hosted inference for document and query embeddings, validates dimensions before upsert, and saves the embedding model with each snapshot. The current Pinecone SDK/adapter uses the legacy dense vector API. Create a compatible vector index rather than a document/records-only index. The app does not create paid resources automatically.
 
@@ -58,11 +57,11 @@ The workspace includes search, analysis progress and cancellation, documentation
 
 ## Persistence, authentication, and limits
 
-Local development uses SQLite in ignored .data storage. For private hosted history, configure Supabase with the migration and server settings in [DEPLOYMENT.md](DEPLOYMENT.md#supabase-history). The legacy DATABASE_URL and SQLite modes store source snapshots and completed conversations locally to their configured databases.
+Local development uses SQLite in ignored .data storage by default. For private hosted history, configure Neon with the migrations and server settings in [DEPLOYMENT.md](DEPLOYMENT.md#private-postgresql-history). The legacy `DATABASE_URL` and SQLite modes store source snapshots and completed conversations in their configured databases.
 
-With Supabase, each signed-in Clerk user has a workspace with a pseudonymous account ID, review history, and saved conversations. CodeLens encrypts repository links, names, analysis summaries, and conversation messages before writing them to Supabase. It fetches source previews from the pinned GitHub commit. Optional Gemini, Groq, and Pinecone features send redacted source excerpts or chunks and, for chat, the current conversation to those providers. Pinecone is used for vector embeddings and source references.
+With private PostgreSQL, each signed-in Clerk user has a workspace with a pseudonymous account ID, review history, and saved conversations. CodeLens encrypts repository links, names, analysis summaries, and conversation messages before writing them to the database. It fetches source previews from the pinned GitHub commit. Optional Gemini, Groq, and Pinecone features send redacted source excerpts or chunks and, for chat, the current conversation to those providers. Pinecone is used for vector embeddings and source references.
 
-The app has no admin history view. Supabase client roles have no access to the workspace schema. Database operators with privileged access can see operational metadata and ciphertext. Decrypting repository history also requires the separate application key. Deletion removes the live history record and any associated Pinecone namespace. Provider backups can retain prior records according to their retention settings.
+The app has no admin history view. CodeLens uses a restricted database role for the workspace schema. Database operators with privileged access can see operational metadata and ciphertext. Decrypting repository history also requires the separate application key. Deletion removes the live history record and any associated Pinecone namespace. Provider backups can retain prior records according to their retention settings.
 
 Jobs execute with Next.js `after()` and a 270-second SQL lease. A stopped job may be reclaimed when its owner polls after the lease expires, for up to three attempts. Cancellation prevents further persisted worker writes. In-flight provider requests may finish before cancellation is observed. This is not a standalone durable queue; use a dedicated worker for guaranteed processing without client polling or for larger repositories.
 

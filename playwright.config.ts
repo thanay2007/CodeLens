@@ -21,7 +21,7 @@ export default defineConfig({
       CODELENS_DATA_DIR: ".data/browser-tests",
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
       CLERK_SECRET_KEY: "",
-      SUPABASE_DATABASE_URL: "",
+      CODELENS_DATABASE_URL: "",
       DATABASE_URL: "",
     },
     url: "http://localhost:3020",

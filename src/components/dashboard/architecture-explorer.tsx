@@ -7,8 +7,6 @@ import {
   ChevronRight,
   FileCode2,
   Network,
-  Maximize2,
-  Minimize2,
   Minus,
   Plus,
 } from "lucide-react";
@@ -28,7 +26,6 @@ export function ArchitectureExplorer({
 }) {
   const [expanded, setExpanded] = useState(new Set<string>());
   const [selectedId, setSelectedId] = useState<string>();
-  const [minimized, setMinimized] = useState(false);
   const [zoom, setZoom] = useState(100);
   const reduceMotion = useReducedMotion();
   const byId = new Map<string, ArchitectureNode>();
@@ -124,89 +121,63 @@ export function ArchitectureExplorer({
 
   return (
     <div className={styles.explorer}>
-      {!minimized && (
-        <p className="border-b border-white/8 px-5 py-3 text-xs leading-5 text-zinc-400">
-          Click a node to expand its branches to the right. Scroll to follow
-          deeper branches.
-        </p>
-      )}
+      <p className="border-b border-white/8 px-5 py-3 text-xs leading-5 text-zinc-400">
+        Click a node to expand its branches to the right. Scroll to follow
+        deeper branches.
+      </p>
       <div className={styles.layout}>
         <div className="min-w-0">
           <div className="flex items-center justify-end gap-3 border-b border-white/8 px-5 py-2">
-            {!minimized && (
-              <div
-                className="flex items-center gap-1 text-xs text-zinc-400"
-                aria-label="Architecture zoom"
-              >
-                <button
-                  type="button"
-                  aria-label="Zoom out"
-                  disabled={zoom <= 50}
-                  onClick={() => setZoom((value) => Math.max(50, value - 10))}
-                  className="rounded-md p-2 hover:bg-white/5 disabled:opacity-35"
-                >
-                  <Minus size={16} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Reset zoom"
-                  onClick={() => setZoom(100)}
-                  className="min-w-12 rounded-md px-1 py-2 tabular-nums hover:bg-white/5"
-                >
-                  {zoom}%
-                </button>
-                <button
-                  type="button"
-                  aria-label="Zoom in"
-                  disabled={zoom >= 175}
-                  onClick={() => setZoom((value) => Math.min(175, value + 10))}
-                  className="rounded-md p-2 hover:bg-white/5 disabled:opacity-35"
-                >
-                  <Plus size={16} />
-                </button>
-              </div>
-            )}
-            <button
-              onClick={() => setMinimized(!minimized)}
-              aria-label={minimized ? "Maximize diagram" : "Minimize diagram"}
-              className="p-1.5 rounded-lg hover:bg-white/5 transition-colors text-zinc-400 hover:text-zinc-200"
-              title={minimized ? "Maximize" : "Minimize"}
+            <div
+              className="flex items-center gap-1 text-xs text-zinc-400"
+              aria-label="Architecture zoom"
             >
-              {minimized ? <Maximize2 size={16} /> : <Minimize2 size={16} />}
-            </button>
-          </div>
-          <AnimatePresence mode="popLayout">
-            {!minimized && (
-              <motion.div
-                key="expanded"
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              <button
+                type="button"
+                aria-label="Zoom out"
+                disabled={zoom <= 50}
+                onClick={() => setZoom((value) => Math.max(50, value - 10))}
+                className="rounded-md p-2 hover:bg-white/5 disabled:opacity-35"
               >
-                <div className="min-w-0">
-                  <nav
-                    aria-label="Architecture branches"
-                    tabIndex={0}
-                    className="diagram-grid max-h-[65vh] overflow-auto p-5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-violet-300 sm:p-6"
-                  >
-                    <div
-                      className="flex min-h-56 w-max items-center"
-                      style={{ zoom: zoom / 100 }}
-                    >
-                      <div className="flex w-44 shrink-0 items-center gap-2.5 rounded-lg border border-violet-300/40 bg-[#261c3e] px-3 py-3 text-sm font-medium text-violet-100 sm:w-52">
-                        <Network size={16} className="shrink-0" />
-                        <span className="min-w-0 [overflow-wrap:anywhere]">
-                          {repository}
-                        </span>
-                      </div>
-                      <div className={styles.children}>{structure(nodes)}</div>
-                    </div>
-                  </nav>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                <Minus size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="Reset zoom"
+                onClick={() => setZoom(100)}
+                className="min-w-12 rounded-md px-1 py-2 tabular-nums hover:bg-white/5"
+              >
+                {zoom}%
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                disabled={zoom >= 175}
+                onClick={() => setZoom((value) => Math.min(175, value + 10))}
+                className="rounded-md p-2 hover:bg-white/5 disabled:opacity-35"
+              >
+                <Plus size={16} />
+              </button>
+            </div>
+          </div>
+          <nav
+            aria-label="Architecture branches"
+            tabIndex={0}
+            className="diagram-grid max-h-[65vh] overflow-auto p-5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-violet-300 sm:p-6"
+          >
+            <div
+              className="flex min-h-56 w-max items-center"
+              style={{ zoom: zoom / 100 }}
+            >
+              <div className="flex w-44 shrink-0 items-center gap-2.5 rounded-lg border border-violet-300/40 bg-[#261c3e] px-3 py-3 text-sm font-medium text-violet-100 sm:w-52">
+                <Network size={16} className="shrink-0" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {repository}
+                </span>
+              </div>
+              <div className={styles.children}>{structure(nodes)}</div>
+            </div>
+          </nav>
         </div>
         <aside
           aria-label="Architecture details"

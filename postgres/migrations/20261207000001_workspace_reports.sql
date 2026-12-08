@@ -33,6 +33,6 @@ create policy own_vector_cleanup on codelens_private.vector_cleanup for all to c
   with check (owner_id = nullif(current_setting('codelens.owner_id', true), ''));
 
 revoke all on codelens_private.analysis_requests, codelens_private.vector_cleanup
-  from public, anon, authenticated, service_role;
+  from public;
 grant select, insert, update, delete on codelens_private.analysis_requests to codelens_app;
 grant select, insert, delete on codelens_private.vector_cleanup to codelens_app;
