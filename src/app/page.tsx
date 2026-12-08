@@ -8,7 +8,7 @@ export default async function Page() {
   const { clerk, local, database } = configuration();
   const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
   if (!clerk || !publishableKey)
-    return local && database !== "supabase" ? (
+    return local && (database === "sqlite" || database === "postgresql") ? (
       <Dashboard clerkEnabled={false} />
     ) : (
       <Landing signInAvailable={false} />

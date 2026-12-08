@@ -449,6 +449,9 @@ test("repository views expand nested architecture, highlight source, and remove 
   await expect(
     page.getByText("Click a node to expand", { exact: false }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^(minimize|maximize) diagram$/i }),
+  ).toHaveCount(0);
   const branches = page.getByRole("navigation", {
     name: "Architecture branches",
   });

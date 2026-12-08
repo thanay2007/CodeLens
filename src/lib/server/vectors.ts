@@ -181,7 +181,7 @@ async function semanticMatches(
     });
   const byId = new Map(data.chunks.map((chunk) => [chunk.id, chunk]));
   if (!byId.size) {
-    // Supabase stores history and analysis summaries. Fetch matched source on demand.
+    // Private history stores analysis summaries. Fetch matched source on demand.
     const paths = new Set(
       matches.matches
         .map((match) => match.metadata?.path)

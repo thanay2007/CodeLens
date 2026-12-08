@@ -18,25 +18,19 @@ export type Database = {
 };
 
 export async function openDatabase(filename?: string): Promise<Database> {
-  const supabase = !filename && process.env.SUPABASE_DATABASE_URL;
-  const connection = !filename && (supabase || process.env.DATABASE_URL);
+  const privateConnection = !filename && process.env.CODELENS_DATABASE_URL;
+  const connection =
+    !filename && (privateConnection || process.env.DATABASE_URL);
   if (connection) {
-    const encryption = supabase
+    const encryption = privateConnection
       ? new HistoryEncryption(process.env.CODELENS_HISTORY_KEY || "")
       : undefined;
     const { default: postgres } = await import("postgres");
-    const ca = process.env.SUPABASE_DATABASE_CA;
     const client = postgres(connection, {
-      max: supabase ? 3 : 5,
+      max: privateConnection ? 3 : 5,
       idle_timeout: 20,
       connect_timeout: 30,
-      ...(supabase
-        ? {
-            ssl: ca ? { ca, rejectUnauthorized: true } : "verify-full",
-            prepare: false,
-            family: 4, // Force IPv4 for direct connections
-          }
-        : {}),
+      ...(privateConnection ? { ssl: "verify-full", prepare: false } : {}),
     });
     const db: Database = {
       dialect: "postgresql",
@@ -53,7 +47,7 @@ export async function openDatabase(filename?: string): Promise<Database> {
         await client.end();
       },
     };
-    if (supabase)
+    if (privateConnection)
       db.scope = (owner) => {
         const transaction: Database["transaction"] = (work) =>
           db.transaction(async (query) => {
@@ -77,7 +71,7 @@ export async function openDatabase(filename?: string): Promise<Database> {
     !process.env.CODELENS_DATA_DIR
   ) {
     throw new Error(
-      "Set SUPABASE_DATABASE_URL, DATABASE_URL, or a persistent CODELENS_DATA_DIR before starting the production workspace.",
+      "Set CODELENS_DATABASE_URL, DATABASE_URL, or a persistent CODELENS_DATA_DIR before starting the production workspace.",
     );
   }
   const path =

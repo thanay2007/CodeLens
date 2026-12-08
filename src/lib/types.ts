@@ -129,7 +129,7 @@ export type ServiceConfiguration = {
   gemini: boolean;
   groq: boolean;
   pinecone: boolean;
-  database: "supabase" | "postgresql" | "sqlite";
+  database: "private-postgresql" | "postgresql" | "sqlite";
   local: boolean;
 };
 

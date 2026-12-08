@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actor, readJson, sameOrigin } from "../src/lib/server/access.ts";
+import {
+  actor,
+  configuration,
+  readJson,
+  sameOrigin,
+} from "../src/lib/server/access.ts";
+import { openDatabase } from "../src/lib/server/database.ts";
 
 test("production workspace refuses unauthenticated development fallback", async () => {
   const original = {
@@ -21,6 +27,32 @@ test("production workspace refuses unauthenticated development fallback", async 
     }
   }
 });
+
+test("private PostgreSQL takes precedence over the legacy database URL", async () => {
+  const env = {
+    NODE_ENV: "development",
+    CLERK_SECRET_KEY: "",
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
+    CODELENS_HISTORY_KEY: "",
+    CODELENS_DATABASE_URL: "postgresql://codelens_app@private.example/db",
+    DATABASE_URL: "postgresql://owner@private.example/db",
+  };
+  const original = Object.entries(env).map(
+    ([key]) => [key, process.env[key]] as const,
+  );
+  Object.assign(process.env, env);
+  try {
+    assert.equal(configuration().database, "private-postgresql");
+    await assert.rejects(actor(), /Configure Clerk/);
+    await assert.rejects(openDatabase(), /CODELENS_HISTORY_KEY/);
+  } finally {
+    for (const [key, value] of original) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("cross-site writes and oversized request streams are rejected", async () => {
   assert.throws(
     () =>

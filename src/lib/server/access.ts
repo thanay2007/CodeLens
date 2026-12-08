@@ -14,8 +14,8 @@ export function configuration(): ServiceConfiguration {
     pinecone: Boolean(
       process.env.PINECONE_API_KEY && process.env.PINECONE_INDEX,
     ),
-    database: process.env.SUPABASE_DATABASE_URL
-      ? "supabase"
+    database: process.env.CODELENS_DATABASE_URL
+      ? "private-postgresql"
       : process.env.DATABASE_URL
         ? "postgresql"
         : "sqlite",
@@ -32,7 +32,7 @@ export async function actor() {
         "Open your workspace from your own signed-in session.",
         403,
       );
-    if (process.env.SUPABASE_DATABASE_URL) {
+    if (process.env.CODELENS_DATABASE_URL) {
       const key = process.env.CODELENS_HISTORY_KEY;
       if (!key || !/^[\da-f]{64}$/i.test(key))
         throw new AppError(
@@ -48,7 +48,7 @@ export async function actor() {
   }
   if (
     process.env.NODE_ENV === "production" ||
-    process.env.SUPABASE_DATABASE_URL
+    process.env.CODELENS_DATABASE_URL
   )
     throw new AppError(
       "Configure Clerk authentication before using a production workspace.",
