@@ -1,155 +1,146 @@
-# CodeLens
+<p align="center">
+  <img src="src/app/icon.svg" width="72" height="72" alt="">
+</p>
 
-**Big codebase. Clear picture.** An AI-powered developer onboarding and codebase intelligence workspace, built with Next.js App Router, Tailwind CSS v4, Framer Motion, shadcn-style Radix UI components, an adapted Aceternity Spotlight, and Mermaid.
+<h1 align="center">CodeLens</h1>
 
-## Run locally
+<p align="center"><strong>Understand a GitHub codebase before you read it file by file.</strong></p>
 
-Use **Node.js 22.18+** and npm:
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#api-reference">API reference</a> ·
+  <a href="#deployment">Deployment</a>
+</p>
+
+CodeLens is a developer onboarding and repository analysis workspace. Paste a **public GitHub repository URL** to get a repository guide, an interactive architecture map, and a code tour. Follow an entry point into its source, ask questions with file and line citations, and return to the same review later. Each analysis is pinned to a commit so the guide and source references describe the same version of the repository.
+
+## Features
+
+| Feature                      | What you can do                                                                                                                            |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Repository analysis**      | Track analysis progress, cancel an in-flight job, and inspect the detected languages, dependencies, entry points, and technologies.        |
+| **Interactive architecture** | Expand and zoom through components and data flows, open related source files, and export the diagram as Mermaid.                           |
+| **Repository guide**         | Read how the repository is organized and how detected components fit together. Download the guide as a PDF.                                |
+| **Code Tour**                | Browse the committed file tree and open syntax-highlighted text previews. Large or deferred text files can load on demand.                 |
+| **Repository chat**          | Ask questions about analyzed code and get streamed answers with links to source lines. Completed conversations are saved and can be reset. |
+| **Search and history**       | Find saved reviews, files, and conversations from the workspace search. Reopen previous reviews or remove them from history.               |
+
+Source inspection, guides, architecture, and Code Tour work in local mode without AI credentials. Gemini or Groq adds model-generated explanations and chat. Pinecone optionally adds semantic source retrieval for chat.
+
+## Quick start
+
+Use **Node.js 22.18 or newer** with npm. From the repository root, run:
 
 ```bash
 npm ci
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The development server binds to loopback. Without credentials, the app can still ingest public source files, save history, explain source structure, and show code tours.
+Open [localhost:3000](http://localhost:3000) and paste a public GitHub repository URL, such as `https://github.com/octocat/Spoon-Knife`. Local mode uses one workspace and saves reviews in SQLite under `.data/`.
 
-The scripts use Next.js's supported Webpack bundler because the development Windows host's Turbopack CSS worker crashes. Remove `--webpack` if you prefer Turbopack in a compatible environment.
+### Configure integrations
 
-Browser regression checks catch hydration failures that a successful HTTP response
-or production build cannot detect. Stop the development server first, then run
-`npx playwright install chromium` and `npm run test:browser`. The tests start a
-development server on port 3020 and exercise reloads, documentation, code tours,
-expandable architecture, source highlighting, and repository history. CI saves browser failure traces.
+Copy [.env.example](.env.example) to `.env.local`, fill in the services you want, and restart the dev server. Keep `.env.local` out of Git.
 
-## Configure integrations
+| Service         | Variables                                                        | What they enable                                                                                                                                                                                                                    |
+| --------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clerk           | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`          | Sign-in. Required for hosted workspaces and private PostgreSQL history. The publishable key must be available at build time.                                                                                                        |
+| Neon PostgreSQL | `CODELENS_DATABASE_URL`, `CODELENS_HISTORY_KEY`                  | Encrypted per-user history. Apply the [workspace migrations](postgres/migrations/) and use the pooled URL for the restricted `codelens_app` role. Keep the same 32-byte hex history key across deployments that share the database. |
+| Gemini          | `GEMINI_API_KEY`, `GEMINI_MODEL`                                 | Primary provider for guides, architecture, and chat. The default model is `gemini-3.1-flash-lite`.                                                                                                                                  |
+| Groq            | `GROQ_API_KEY`, `GROQ_MODEL`                                     | Alternative provider when Gemini is unavailable. The default model is `openai/gpt-oss-120b`.                                                                                                                                        |
+| Pinecone        | `PINECONE_API_KEY`, `PINECONE_INDEX`, `PINECONE_EMBEDDING_MODEL` | Optional hosted embeddings and vector retrieval. The default model, `multilingual-e5-large`, uses a 1024-dimensional dense cosine index.                                                                                            |
+| GitHub          | `GITHUB_TOKEN`                                                   | Raises the GitHub REST API rate limit for public repository analysis.                                                                                                                                                               |
 
-Copy `.env.example` to `.env.local`. Never put service secrets in browser variables or commit them.
+`CODELENS_DATA_DIR` sets the SQLite storage location. `DATABASE_URL` is reserved for legacy PostgreSQL snapshot storage. Reanalyze a repository after enabling model generation or vector indexing so CodeLens can create the new assets.
 
-| Variable                            | Purpose                                                                                 |
-| ----------------------------------- | --------------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk public browser configuration; available at build time                             |
-| `CLERK_SECRET_KEY`                  | Server authentication; required for production workspace access                         |
-| `GITHUB_TOKEN`                      | Optional server-side token to increase GitHub public API limits                         |
-| `GEMINI_API_KEY`                    | Primary provider for the repository guide, architecture, and assistant                  |
-| `GEMINI_MODEL`                      | Defaults to `gemini-3.1-flash-lite`                                                     |
-| `GROQ_API_KEY`                      | Fallback for documentation, architecture, and streamed chat                             |
-| `GROQ_MODEL`                        | Defaults to `openai/gpt-oss-120b`. Confirm availability in your Groq account.           |
-| `PINECONE_API_KEY`                  | Pinecone vector storage and hosted embedding inference                                  |
-| `PINECONE_INDEX`                    | Existing dense vector index name                                                        |
-| `PINECONE_EMBEDDING_MODEL`          | Defaults to `multilingual-e5-large`; use a 1024-dimensional cosine index for this model |
-| `CODELENS_DATABASE_URL`             | Pooled PostgreSQL URL for private per-user history using the restricted app role        |
-| `CODELENS_HISTORY_KEY`              | Server-only 32-byte hex key for history encryption and pseudonymous account IDs         |
-| `DATABASE_URL`                      | Legacy PostgreSQL snapshot storage                                                      |
-| `CODELENS_DATA_DIR`                 | Optional persistent SQLite directory; defaults to `.data` during development            |
+## Architecture
 
-**Groq does not supply the embedding model.** This implementation uses Pinecone's hosted inference for document and query embeddings, validates dimensions before upsert, and saves the embedding model with each snapshot. The current Pinecone SDK/adapter uses the legacy dense vector API. Create a compatible vector index rather than a document/records-only index. The app does not create paid resources automatically.
+The React workspace runs on the Next.js App Router with TypeScript and Tailwind CSS. Next.js route handlers own GitHub, database, and model access. Clerk resolves the workspace identity, and the server scopes history and conversations to that account.
 
-Restart after changing configuration, then **reanalyze** a repository to generate assets or create its vector index. Provider errors appear in the analysis status.
-
-## Implemented flow
-
-1. A public GitHub URL starts a background analysis pinned to the default branch commit. The complete Git tree is listed, including binary files, protected paths, symbolic links, and submodule references.
-2. The background scan prioritizes entry points and manifests. Files over 4 MiB, files deferred when the scan reaches its time or memory budget, and individual download failures remain available for on-demand loading in Code Tour. Code Tour renders the committed hierarchy and loads individual text previews. Credential-bearing paths remain listed with their contents withheld. Detected secret values are redacted before previews, analysis, and integrations.
-3. Source inspection builds a repository guide covering entry points, folders, dependencies, routes, models, and configuration when detected. The architecture branches expand from major components down to source files and operations. Gemini writes a plain-English guide and enriches the map from repository evidence. Groq runs if Gemini is unconfigured or the generation attempt fails.
-4. Pinecone optionally embeds code chunks in a separate namespace for each analysis. Chat uses the semantic index when available and searches source when indexing is unavailable. The guide and map remain usable if indexing times out.
-
-The workspace includes search, analysis progress and cancellation, documentation and Mermaid exports, the repository file tree, and per-entry history deletion.
-
-## Persistence, authentication, and limits
-
-Local development uses SQLite in ignored .data storage by default. For private hosted history, configure Neon with the migrations and server settings in [DEPLOYMENT.md](DEPLOYMENT.md#private-postgresql-history). The legacy `DATABASE_URL` and SQLite modes store source snapshots and completed conversations in their configured databases.
-
-With private PostgreSQL, each signed-in Clerk user has a workspace with a pseudonymous account ID, review history, and saved conversations. CodeLens encrypts repository links, names, analysis summaries, and conversation messages before writing them to the database. It fetches source previews from the pinned GitHub commit. Optional Gemini, Groq, and Pinecone features send redacted source excerpts or chunks and, for chat, the current conversation to those providers. Pinecone is used for vector embeddings and source references.
-
-The app has no admin history view. CodeLens uses a restricted database role for the workspace schema. Database operators with privileged access can see operational metadata and ciphertext. Decrypting repository history also requires the separate application key. Deletion removes the live history record and any associated Pinecone namespace. Provider backups can retain prior records according to their retention settings.
-
-Jobs execute with Next.js `after()` and a 270-second SQL lease. A stopped job may be reclaimed when its owner polls after the lease expires, for up to three attempts. Cancellation prevents further persisted worker writes. In-flight provider requests may finish before cancellation is observed. This is not a standalone durable queue; use a dedicated worker for guaranteed processing without client polling or for larger repositories.
-
-Durable quotas currently permit 10 analysis starts/hour, 30/day, two active analyses, 15 chat requests/minute, and 150/day per workspace. Chat generation is serialized per repository to prevent overlapping turns from overwriting history. Development without Clerk uses a single local workspace. No AST parsing is claimed: recursive splitting prefers language boundaries but can split long functions.
-
-See [DEPLOYMENT.md](DEPLOYMENT.md) for Docker, Vercel, AWS, database, Clerk, and Pinecone setup. A non-root multi-stage Dockerfile and `/api/health` endpoint are included. Create your hosting project, provider accounts, and index during setup. A dedicated job worker is a separate deployment component for larger workloads.
-
-## Folder structure
-
-```text
-src/
-  app/
-    api/
-      repositories/route.ts          # List snapshots / enqueue analysis
-      repositories/[id]/route.ts     # Progress, assets, resume interrupted jobs
-      repositories/[id]/cancel/route.ts
-      chat/route.ts                  # Saved history + cited streaming RAG
-      chat/reset/route.ts
-      workspace/route.ts             # Non-secret integration configuration
-      health/route.ts
-    globals.css                     # Dark theme and responsive layout
-    layout.tsx                      # Optional ClerkProvider
-    page.tsx
-  components/
-    dashboard/                      # Main shell, Mermaid, code tour, Markdown, chat
-    ui/                             # Radix/CVA button, modal, Spotlight, brand SVG
-  lib/
-    server/
-      access.ts                     # Clerk identity, request guards
-      database.ts                   # SQLite/PostgreSQL adapter and schema
-      store.ts                      # Tenant-scoped history, leases, quotas, chat
-      github.ts                     # Pinned GitHub ingestion and full tree traversal
-      source-analysis.ts            # Filtering, redaction, detection, chunking
-      ingestion.ts                  # Background analysis pipeline
-      generation.ts                 # Model response validation and graph serialization
-      vectors.ts                    # Pinecone embedding, index, retrieval
-      clients.ts                    # Server-only service clients
-      errors.ts
-    chat-stream.ts                  # Incremental NDJSON/UTF-8 decoder
-    github-url.ts
-    types.ts
-    utils.ts
-  proxy.ts                          # Clerk middleware for Next.js 16
-tests/                              # Source, storage, isolation, generation, RAG tests
-scripts/smoke-live.mjs               # Explicit local-server / real GitHub smoke test
-Dockerfile
-DEPLOYMENT.md
-.env.example
-.github/workflows/ci.yml
+```mermaid
+flowchart TD
+    Workspace["CodeLens workspace"] --> API["Next.js route handlers"]
+    Clerk["Clerk sign-in"] --> API
+    API --> Ingestion["Background repository analysis"]
+    API --> Chat["Streaming repository chat"]
+    API --> Store["Workspace history and job state"]
+    Ingestion --> GitHub["GitHub source at a pinned commit"]
+    Ingestion --> Store
+    Ingestion --> Models["Gemini or Groq"]
+    Ingestion -.-> Pinecone["Optional Pinecone retrieval"]
+    Chat --> GitHub
+    Chat --> Models
+    Chat -.-> Pinecone
+    Chat --> Store
+    Store --> Database["Neon PostgreSQL or local SQLite"]
 ```
 
-## Dependency commands
+1. **Ingest.** Resolve the default branch to a commit, list the Git tree, and prioritize entry points and manifests for inspection. CodeLens withholds sensitive paths and redacts detected secret values before source previews and integrations.
+2. **Analyze.** Build a source-based guide and architecture map. With a model enabled, enrich both from the inspected code. Optional Pinecone indexing embeds redacted source chunks for retrieval.
+3. **Store and reopen.** Persist job progress, reports, and completed chat turns. In the Neon setup, CodeLens encrypts repository links, names, reports, and messages before storing them. Source previews are fetched from the pinned GitHub commit.
+4. **Recover and clean up.** A background job uses a 270-second SQL lease. Client polling can restart an interrupted analysis after its lease expires, up to three attempts. Deleting a review removes its history and conversation and queues cleanup of its Pinecone vectors.
 
-For this checkout use `npm ci`. To recreate the dependency set manually:
+The workspace permits up to two active analyses, 10 analysis starts per hour and 30 per day, and 15 chat requests per minute and 150 per day. The [deployment guide](DEPLOYMENT.md#private-postgresql-history) covers database permissions, encryption, and provider data handling.
+
+### Where to look in the code
+
+| Path                                                     | Responsibility                                                                        |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [`src/components/dashboard/`](src/components/dashboard/) | Workspace, interactive architecture, guide export, Code Tour, and chat UI             |
+| [`src/app/api/`](src/app/api/)                           | Route handlers for repositories, files, search, chat, and health                      |
+| [`src/lib/server/`](src/lib/server/)                     | GitHub ingestion, source inspection, generation, retrieval, and workspace persistence |
+| [`postgres/migrations/`](postgres/migrations/)           | Private schema, restricted database role, and row-level security                      |
+| [`tests/`](tests/)                                       | Source, persistence, streaming, and browser regression tests                          |
+
+## API reference
+
+These same-origin routes power the web workspace. Hosted repository and chat calls require a Clerk session. The default local workspace is available without sign-in. JSON request bodies use `Content-Type: application/json`.
+
+| Method   | Path                                  | Input and result                                                                                                                       |
+| -------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/health`                         | Returns `{"status":"ok"}`.                                                                                                             |
+| `GET`    | `/api/workspace`                      | Returns database mode and integration availability flags.                                                                              |
+| `GET`    | `/api/repositories`                   | Lists the current workspace’s saved reviews.                                                                                           |
+| `POST`   | `/api/repositories`                   | Accepts `{ url, requestId? }`. Returns `202 Accepted` with an analysis ID. Use the same optional UUID v4 to retry a submission safely. |
+| `GET`    | `/api/repositories/:id`               | Polls analysis progress and returns the report when it is ready.                                                                       |
+| `DELETE` | `/api/repositories/:id`               | Removes the review and its saved conversation.                                                                                         |
+| `POST`   | `/api/repositories/:id/cancel`        | Cancels the analysis.                                                                                                                  |
+| `GET`    | `/api/repositories/:id/file?path=...` | Returns the text preview of a repository-relative file at the pinned commit.                                                           |
+| `GET`    | `/api/repositories/search?q=...`      | Searches saved reviews, source, and conversations in the current workspace. The query must be 2–160 characters.                        |
+| `GET`    | `/api/chat?repositoryId=...`          | Returns saved conversation messages and citations.                                                                                     |
+| `POST`   | `/api/chat`                           | Accepts `{ repositoryId, question }`. Streams newline-delimited JSON with `sources`, `delta`, and `done` or `error` events.            |
+| `POST`   | `/api/chat/reset`                     | Accepts `{ repositoryId }` and clears the saved conversation.                                                                          |
+
+Try the analysis endpoint against the default local development server, then poll `/api/repositories/:id` with the returned ID.
 
 ```bash
-npm install next react react-dom framer-motion lucide-react @clerk/nextjs groq-sdk @pinecone-database/pinecone@^5.1.2 @langchain/core @langchain/textsplitters @langchain/pinecone mermaid react-markdown remark-gfm react-syntax-highlighter class-variance-authority clsx tailwind-merge @radix-ui/react-slot @radix-ui/react-dialog server-only postgres zod
-npm install -D typescript @types/node @types/react @types/react-dom @types/react-syntax-highlighter tailwindcss @tailwindcss/postcss prettier tsx
+curl -sS http://localhost:3000/api/repositories \
+  -H 'Content-Type: application/json' \
+  --data '{"url":"https://github.com/octocat/Spoon-Knife"}'
 ```
 
-Pinecone's v5 range matches `@langchain/pinecone@1.0.3`'s peer dependency. Upgrade the adapter and SDK together. shadcn/ui and Aceternity distribute component source; the local source is included. Additional components can be added with `npx shadcn@latest add dialog tooltip tabs` or `npx shadcn@latest add @aceternity/background-beams`; review changes before replacing existing styles.
+## Deployment
 
-## Verification
+Vercel runs the Next.js app and Neon stores the hosted history. Configure the variables for each Vercel environment, use Clerk development keys for a protected preview, and configure a verified domain and Clerk production keys for a public release. The host must allow up to **300 seconds for repository analysis** and **90 seconds for chat**.
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for Neon provisioning, Vercel configuration, Docker, AWS, and the launch checklist.
+
+## Development checks
 
 ```bash
 npm test
 npm run typecheck
 npm run format:check
 npm run build
+npx playwright install chromium
+npm run test:browser
 ```
 
-To test a **running local development server** against a real public GitHub repository:
+[GitHub Actions](.github/workflows/ci.yml) runs the automated checks and saves browser failure traces. For a live GitHub smoke test, run `npm run smoke` against a running local development server in the default workspace with Clerk and model integrations disabled.
 
-```bash
-npm run smoke
-```
+## Project credits
 
-The smoke script creates a saved `octocat/Spoon-Knife` snapshot and consumes GitHub API requests. It checks invalid URLs, cross-origin rejection, full ingestion, immutable commits, and saved history. It does not make paid AI requests.
-
-Tests use temporary SQLite databases and mocked provider responses to check tenant isolation, quotas, exclusive leases, cancellation, redaction, source line citations, schema validation, dimension checks, streaming, and incomplete-turn handling. CI repeats tests, type checking, formatting, and production compilation. Real Clerk login, Gemini/Groq/Pinecone services, and hosted PostgreSQL still require your credentials for live verification. The browser suite covers the dashboard and repository views with mocked repository API responses.
-
-## Documentation and component credits
-
-- [Next.js App Router](https://nextjs.org/docs/app/getting-started/installation) and [after()](https://nextjs.org/docs/app/api-reference/functions/after)
-- [Clerk Next.js setup](https://clerk.com/docs/nextjs/getting-started/quickstart)
-- [shadcn/ui Button](https://ui.shadcn.com/docs/components/button)
-- [Aceternity Spotlight](https://ui.aceternity.com/components/spotlight)
-- [LangChain code splitting](https://docs.langchain.com/oss/javascript/integrations/splitters/code_splitter)
-- [Groq text generation](https://console.groq.com/docs/text-chat)
-- [Pinecone embeddings](https://docs.pinecone.io/guides/inference/generate-embeddings)
-- [GitHub tree API](https://docs.github.com/en/rest/git/trees)
+- Interface components draw on [shadcn/ui](https://ui.shadcn.com/docs/components/button) and [Aceternity Spotlight](https://ui.aceternity.com/components/spotlight).
+- CodeLens uses [Mermaid](https://mermaid.js.org/) for diagrams and [LangChain code splitting](https://docs.langchain.com/oss/javascript/integrations/splitters/code_splitter) for retrieval chunks.
