@@ -267,7 +267,7 @@ test("sidebar shows three recent reports and searches across saved repositories"
   await expect(
     page.getByRole("main").getByText("acme/alpha", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Developed with Thanay B")).toBeVisible();
+  await expect(page.getByText("Developed by Thanay B")).toBeVisible();
   await expect(page.getByText("BETA", { exact: true })).toHaveCount(0);
   await page
     .getByRole("navigation", { name: "Main navigation" })

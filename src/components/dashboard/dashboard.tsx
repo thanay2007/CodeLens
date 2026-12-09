@@ -521,7 +521,7 @@ export function Dashboard({ clerkEnabled }: { clerkEnabled: boolean }) {
       </nav>
       <div className="mt-auto border-t border-white/5 px-3 py-4">
         <p className="text-center text-[11px] text-zinc-400">
-          Developed with Thanay B
+          Developed by Thanay B
         </p>
       </div>
     </div>
